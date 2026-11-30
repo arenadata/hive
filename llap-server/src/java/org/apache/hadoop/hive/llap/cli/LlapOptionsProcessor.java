@@ -310,7 +310,7 @@ public class LlapOptionsProcessor {
     String directory = commandLine.getOptionValue(OPTION_DIRECTORY);
     String jars = commandLine.getOptionValue(OPTION_AUXJARS);
 
-    String name = commandLine.getOptionValue(OPTION_NAME, null);
+    String name = commandLine.getOptionValue(OPTION_NAME);
 
     final int executors = Integer.parseInt(commandLine.getOptionValue(OPTION_EXECUTORS, "-1"));
     final int ioThreads = Integer.parseInt(
@@ -323,7 +323,7 @@ public class LlapOptionsProcessor {
     final boolean isHiveAux = Boolean.parseBoolean(
         commandLine.getOptionValue(OPTION_AUXHIVE, "true"));
     final boolean doStart = commandLine.hasOption(OPTION_START);
-    final String output = commandLine.getOptionValue(OPTION_OUTPUT_DIR, null);
+    final String output = commandLine.getOptionValue(OPTION_OUTPUT_DIR);
 
     final String queueName = commandLine.getOptionValue(OPTION_LLAP_QUEUE,
         HiveConf.ConfVars.LLAP_DAEMON_QUEUE_NAME.getDefaultValue());
