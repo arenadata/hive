@@ -22,6 +22,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -30,6 +31,8 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import org.apache.hive.service.rpc.thrift.TCLIService.Iface;
@@ -100,6 +103,93 @@ public class TestImpalaProcedures {
     assertEquals("substring", rs.getString("FUNCTION_NAME"));
     assertEquals("", rs.getString("REMARKS"));
     assertFalse(rs.next());
+  }
+
+  @Test
+  public void localRowsTracksLifecycleAndConvertsProcedureType() throws SQLException {
+    ResultSet rs = ImpalaProcedures.procedureResult(new ArrayList<Object[]>(
+        Collections.singletonList(ImpalaProcedures.procedureRow("default", "add_up", "TSQL"))));
+    assertFalse(rs.isClosed());
+    assertTrue(rs.isBeforeFirst());
+    assertEquals(0, rs.getRow());
+    rs.setFetchSize(25);
+    assertEquals(25, rs.getFetchSize());
+    assertTrue(rs.next());
+    assertEquals(1, rs.getRow());
+    assertFalse(rs.isBeforeFirst());
+    assertEquals(Integer.valueOf(DatabaseMetaData.procedureResultUnknown),
+        rs.getObject("PROCEDURE_TYPE", Integer.class));
+    assertEquals("add_up", rs.getObject(3, String.class));
+    try {
+      rs.getObject(3, java.sql.Date.class);
+      fail("expected a conversion error");
+    } catch (SQLException expected) {
+      assertTrue(expected.getMessage().contains("Cannot convert"));
+    }
+    assertFalse(rs.next());
+    rs.close();
+    assertTrue(rs.isClosed());
+    try {
+      rs.next();
+      fail("closed result set should reject next");
+    } catch (SQLException expected) {
+      assertTrue(expected.getMessage().toLowerCase().contains("closed"));
+    }
+  }
+
+  @Test
+  public void oneDatabaseFailureKeepsEarlierRows() throws SQLException {
+    List<Object[]> rows = ImpalaProcedures.collect(Arrays.asList("kept", "broken", "later"),
+        new ImpalaProcedures.DatabaseProcedures() {
+          @Override
+          public List<Object[]> inDatabase(String database) throws SQLException {
+            if ("broken".equals(database)) {
+              throw new SQLException("authorization denied");
+            }
+            if ("later".equals(database)) {
+              return Collections.singletonList(
+                  ImpalaProcedures.procedureRow(database, "after", "LPSQL"));
+            }
+            return Collections.singletonList(
+                ImpalaProcedures.procedureRow(database, "before", "TSQL"));
+          }
+        });
+    assertEquals(2, rows.size());
+    assertEquals("before", rows.get(0)[2]);
+    assertEquals("after", rows.get(1)[2]);
+  }
+
+  @Test
+  public void unsupportedShowStopsAndTransportIsRethrown() throws SQLException {
+    List<Object[]> rows = ImpalaProcedures.collect(Arrays.asList("kept", "old", "never"),
+        new ImpalaProcedures.DatabaseProcedures() {
+          @Override
+          public List<Object[]> inDatabase(String database) throws SQLException {
+            if ("old".equals(database)) {
+              throw new SQLException("ParseException: Syntax error in line 1");
+            }
+            if ("never".equals(database)) fail("listing should have stopped");
+            return Collections.singletonList(
+                ImpalaProcedures.procedureRow(database, "before", "TSQL"));
+          }
+        });
+    assertEquals(1, rows.size());
+    try {
+      ImpalaProcedures.collect(Collections.singletonList("down"),
+          new ImpalaProcedures.DatabaseProcedures() {
+            @Override
+            public List<Object[]> inDatabase(String database) throws SQLException {
+              throw new SQLException("connection reset", "08S01");
+            }
+          });
+      fail("transport errors must propagate");
+    } catch (SQLException expected) {
+      assertEquals("08S01", expected.getSQLState());
+    }
+    assertFalse(ImpalaProcedures.schemaSelectsProcedures(null));
+    assertFalse(ImpalaProcedures.schemaSelectsProcedures(""));
+    assertFalse(ImpalaProcedures.schemaSelectsProcedures("%"));
+    assertTrue(ImpalaProcedures.schemaSelectsProcedures("default"));
   }
 
   @Test

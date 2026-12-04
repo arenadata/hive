@@ -335,7 +335,6 @@ public class HiveDatabaseMetaData implements DatabaseMetaData {
       throws SQLException {
     // Impala lists stored procedures on GetFunctions. Drop them so a tool that
     // also calls getProcedures() does not show each procedure twice.
-    boolean impala = isImpalaServer();
     TGetFunctionsResp funcResp;
     TGetFunctionsReq getFunctionsReq = new TGetFunctionsReq();
     getFunctionsReq.setSessionHandle(sessHandle);
@@ -354,6 +353,16 @@ public class HiveDatabaseMetaData implements DatabaseMetaData {
     .setClient(client)
     .setStmtHandle(funcResp.getOperationHandle())
     .build();
+    // Unfiltered listings have no marker rows. A failed GetInfo must not fail
+    // the function listing, and must not be remembered as "not Impala".
+    if (!ImpalaProcedures.schemaSelectsProcedures(schemaPattern)) return server;
+    boolean impala;
+    try {
+      impala = isImpalaServer();
+    } catch (SQLException e) {
+      LOG.warn("Could not read the DBMS name; returning functions unchanged", e);
+      return server;
+    }
     if (!impala) return server;
     return ImpalaProcedures.withoutProcedureMarkers(server);
   }
@@ -563,16 +572,13 @@ public class HiveDatabaseMetaData implements DatabaseMetaData {
         if (database != null && !database.isEmpty()) databases.add(database);
       }
     }
-    try {
-      List<Object[]> rows = new ArrayList<Object[]>();
-      for (String database : databases) {
-        rows.addAll(proceduresIn(database, procedureNamePattern));
-      }
-      return ImpalaProcedures.procedureResult(rows);
-    } catch (SQLException e) {
-      LOG.warn("SHOW PROCEDURES failed; returning no procedures", e);
-      return emptyProcedures();
-    }
+    return ImpalaProcedures.procedureResult(ImpalaProcedures.collect(databases,
+        new ImpalaProcedures.DatabaseProcedures() {
+          @Override
+          public List<Object[]> inDatabase(String database) throws SQLException {
+            return proceduresIn(database, procedureNamePattern);
+          }
+        }));
   }
 
   private List<Object[]> proceduresIn(String database, String namePattern) throws SQLException {

@@ -30,6 +30,8 @@ import java.util.regex.Pattern;
 
 import org.apache.hadoop.hive.metastore.api.FieldSchema;
 import org.apache.hive.service.cli.TableSchema;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Stored procedures exist on Impala, not on HiveServer2. Impala reports
@@ -39,6 +41,7 @@ import org.apache.hive.service.cli.TableSchema;
  * procedure twice.
  */
 final class ImpalaProcedures {
+  private static final Logger LOG = LoggerFactory.getLogger(ImpalaProcedures.class);
   static final String PRODUCT = "Impala";
   /** Matches {@code org.apache.impala.tsql.TsqlMetadata.REMARKS}. */
   static final String PROCEDURE_MARKER = "stored procedure";
@@ -114,6 +117,56 @@ final class ImpalaProcedures {
     };
   }
 
+  /** One database's procedure rows. Thrown failures are classified by the collector. */
+  interface DatabaseProcedures {
+    List<Object[]> inDatabase(String database) throws SQLException;
+  }
+
+  /**
+   * A transport error ({@code 08S01}) is rethrown. The first answer that says
+   * {@code SHOW PROCEDURES} is not understood stops the loop and keeps the rows
+   * already collected. Any other failure skips that database.
+   */
+  static List<Object[]> collect(List<String> databases, DatabaseProcedures query)
+      throws SQLException {
+    List<Object[]> rows = new ArrayList<Object[]>();
+    boolean unsupported = false;
+    if (databases == null) return rows;
+    for (String database : databases) {
+      if (unsupported) break;
+      try {
+        List<Object[]> found = query.inDatabase(database);
+        if (found != null) rows.addAll(found);
+      } catch (SQLException e) {
+        if (isTransportError(e)) throw e;
+        if (isUnsupportedShow(e)) {
+          LOG.warn("SHOW PROCEDURES is not supported; stopping the listing", e);
+          unsupported = true;
+          continue;
+        }
+        LOG.warn("SHOW PROCEDURES failed for " + database, e);
+      }
+    }
+    return rows;
+  }
+
+  static boolean isTransportError(SQLException e) {
+    return e != null && "08S01".equals(e.getSQLState());
+  }
+
+  /** An Impala that does not know SHOW PROCEDURES answers with a parse error. */
+  static boolean isUnsupportedShow(SQLException e) {
+    String message = e == null ? null : e.getMessage();
+    if (message == null) return false;
+    String lower = message.toLowerCase(Locale.ROOT);
+    return lower.contains("parseexception") || lower.contains("syntax error");
+  }
+
+  /** Null, empty and {@code %} do not select procedure rows on getFunctions. */
+  static boolean schemaSelectsProcedures(String schemaPattern) {
+    return schemaPattern != null && !schemaPattern.isEmpty() && !"%".equals(schemaPattern);
+  }
+
   static ResultSet procedureResult(List<Object[]> rows) throws SQLException {
     return new LocalRows(PROCEDURE_COLUMNS, PROCEDURE_TYPES, rows);
   }
@@ -150,6 +203,9 @@ final class ImpalaProcedures {
    */
   private static final class LocalRows extends HiveMetaDataResultSet<Object[]> {
     private int index = -1;
+    private int rowNumber;
+    private int fetchSize;
+    private boolean closed;
 
     LocalRows(List<String> columns, List<String> types, List<Object[]> rows)
         throws SQLException {
@@ -165,10 +221,51 @@ final class ImpalaProcedures {
 
     @Override
     public boolean next() throws SQLException {
-      if ((++index) >= data.size()) return false;
+      if (closed) throw new SQLException("Resultset is closed");
+      if ((++index) >= data.size()) {
+        row = null;
+        return false;
+      }
+      rowNumber = index + 1;
       Object[] current = data.get(index);
       row = Arrays.copyOf(current, current.length);
       return true;
+    }
+
+    @Override
+    public void close() throws SQLException {
+      closed = true;
+      row = null;
+    }
+
+    @Override
+    public boolean isClosed() {
+      return closed;
+    }
+
+    @Override
+    public int getFetchSize() throws SQLException {
+      if (closed) throw new SQLException("Resultset is closed");
+      return fetchSize;
+    }
+
+    @Override
+    public void setFetchSize(int rows) throws SQLException {
+      if (closed) throw new SQLException("Resultset is closed");
+      if (rows < 0) throw new SQLException("Invalid fetch size " + rows);
+      fetchSize = rows;
+    }
+
+    @Override
+    public int getRow() throws SQLException {
+      if (closed) throw new SQLException("Resultset is closed");
+      return rowNumber;
+    }
+
+    @Override
+    public boolean isBeforeFirst() throws SQLException {
+      if (closed) throw new SQLException("Resultset is closed");
+      return rowNumber == 0 && !data.isEmpty();
     }
 
     // ResultSet declares these without a default in the JDBC stub this module
@@ -179,9 +276,26 @@ final class ImpalaProcedures {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public <T> T getObject(int columnIndex, Class<T> type) throws SQLException {
-      return (T) getObject(columnIndex);
+      if (closed) throw new SQLException("Resultset is closed");
+      if (type == null) throw new SQLException("Type must not be null");
+      Object value = getObject(columnIndex);
+      if (value == null) return null;
+      if (type.isInstance(value)) return type.cast(value);
+      return convert(value, type);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T convert(Object value, Class<T> type) throws SQLException {
+      if (type == String.class) return (T) value.toString();
+      if (value instanceof Number) {
+        Number number = (Number) value;
+        if (type == Integer.class || type == int.class) return (T) Integer.valueOf(number.intValue());
+        if (type == Long.class || type == long.class) return (T) Long.valueOf(number.longValue());
+        if (type == Short.class || type == short.class) return (T) Short.valueOf(number.shortValue());
+      }
+      throw new SQLException("Cannot convert " + value.getClass().getName()
+          + " to " + type.getName());
     }
   }
 }
