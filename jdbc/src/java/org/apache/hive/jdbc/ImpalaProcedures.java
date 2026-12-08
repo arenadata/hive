@@ -30,18 +30,15 @@ import java.util.regex.Pattern;
 
 import org.apache.hadoop.hive.metastore.api.FieldSchema;
 import org.apache.hive.service.cli.TableSchema;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Stored procedures exist on Impala, not on HiveServer2. Impala reports
- * {@code Impala} as the DBMS name. {@code SHOW PROCEDURES} is the listing
- * statement. Rows Impala adds to GetFunctions use {@link #PROCEDURE_MARKER}
- * as REMARKS so a tool that reads both metadata calls does not show each
- * procedure twice.
+ * {@code Impala} as the DBMS name. {@code getProcedures()} is one GetFunctions
+ * call that keeps rows whose REMARKS is {@link #PROCEDURE_MARKER}. The same
+ * marker lets {@code getFunctions()} drop those rows so a tool that reads
+ * both metadata calls does not show each procedure twice.
  */
 final class ImpalaProcedures {
-  private static final Logger LOG = LoggerFactory.getLogger(ImpalaProcedures.class);
   static final String PRODUCT = "Impala";
   /** Matches {@code org.apache.impala.tsql.TsqlMetadata.REMARKS}. */
   static final String PROCEDURE_MARKER = "stored procedure";
@@ -64,12 +61,16 @@ final class ImpalaProcedures {
     return PRODUCT.equalsIgnoreCase(productName);
   }
 
-  static String showProceduresSql(String database) {
-    return "SHOW PROCEDURES IN " + quoteIdent(database);
-  }
-
-  static String quoteIdent(String name) {
-    return "`" + (name == null ? "" : name).replace("`", "``") + "`";
+  /**
+   * Schema pattern for the GetFunctions call behind getProcedures. Impala adds
+   * no procedure rows for null, empty or {@code %}; {@code _%} matches every
+   * non-empty database name and keeps the call schema-scoped.
+   */
+  static String schemaForProcedureLookup(String schemaPattern) {
+    if (schemaPattern == null || schemaPattern.isEmpty() || "%".equals(schemaPattern)) {
+      return "_%";
+    }
+    return schemaPattern;
   }
 
   /**
@@ -117,51 +118,6 @@ final class ImpalaProcedures {
     };
   }
 
-  /** One database's procedure rows. Thrown failures are classified by the collector. */
-  interface DatabaseProcedures {
-    List<Object[]> inDatabase(String database) throws SQLException;
-  }
-
-  /**
-   * A transport error ({@code 08S01}) is rethrown. The first answer that says
-   * {@code SHOW PROCEDURES} is not understood stops the loop and keeps the rows
-   * already collected. Any other failure skips that database.
-   */
-  static List<Object[]> collect(List<String> databases, DatabaseProcedures query)
-      throws SQLException {
-    List<Object[]> rows = new ArrayList<Object[]>();
-    boolean unsupported = false;
-    if (databases == null) return rows;
-    for (String database : databases) {
-      if (unsupported) break;
-      try {
-        List<Object[]> found = query.inDatabase(database);
-        if (found != null) rows.addAll(found);
-      } catch (SQLException e) {
-        if (isTransportError(e)) throw e;
-        if (isUnsupportedShow(e)) {
-          LOG.warn("SHOW PROCEDURES is not supported; stopping the listing", e);
-          unsupported = true;
-          continue;
-        }
-        LOG.warn("SHOW PROCEDURES failed for " + database, e);
-      }
-    }
-    return rows;
-  }
-
-  static boolean isTransportError(SQLException e) {
-    return e != null && "08S01".equals(e.getSQLState());
-  }
-
-  /** An Impala that does not know SHOW PROCEDURES answers with a parse error. */
-  static boolean isUnsupportedShow(SQLException e) {
-    String message = e == null ? null : e.getMessage();
-    if (message == null) return false;
-    String lower = message.toLowerCase(Locale.ROOT);
-    return lower.contains("parseexception") || lower.contains("syntax error");
-  }
-
   /** Null, empty and {@code %} do not select procedure rows on getFunctions. */
   static boolean schemaSelectsProcedures(String schemaPattern) {
     return schemaPattern != null && !schemaPattern.isEmpty() && !"%".equals(schemaPattern);
@@ -173,6 +129,23 @@ final class ImpalaProcedures {
 
   static ResultSet functionResult(List<Object[]> rows) throws SQLException {
     return new LocalRows(FUNCTION_COLUMNS, FUNCTION_TYPES, rows);
+  }
+
+  /** Keeps GetFunctions rows whose REMARKS is {@link #PROCEDURE_MARKER}. Closes {@code functions}. */
+  static ResultSet proceduresFromFunctions(ResultSet functions, String namePattern)
+      throws SQLException {
+    List<Object[]> rows = new ArrayList<Object[]>();
+    try {
+      while (functions.next()) {
+        if (!PROCEDURE_MARKER.equals(functions.getString("REMARKS"))) continue;
+        String name = functions.getString("FUNCTION_NAME");
+        if (!nameMatches(namePattern, name)) continue;
+        rows.add(procedureRow(functions.getString("FUNCTION_SCHEM"), name, PROCEDURE_MARKER));
+      }
+    } finally {
+      functions.close();
+    }
+    return procedureResult(rows);
   }
 
   /** Drops GetFunctions rows that are stored procedures. Closes {@code rs}. */

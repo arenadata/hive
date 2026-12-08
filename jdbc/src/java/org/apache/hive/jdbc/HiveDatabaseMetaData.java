@@ -32,7 +32,6 @@ import java.sql.ResultSet;
 import java.sql.RowIdLifetime;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
-import java.sql.Statement;
 import java.util.Arrays;
 import java.util.Map;
 
@@ -563,35 +562,25 @@ public class HiveDatabaseMetaData implements DatabaseMetaData {
 
   public ResultSet getProcedures(String catalog, String schemaPattern,
       String procedureNamePattern) throws SQLException {
-    // Hive has no procedures. Impala stores them and lists them with SHOW PROCEDURES.
+    // Hive has no procedures. Impala lists them on a schema-scoped GetFunctions.
     if (!isImpalaServer()) return emptyProcedures();
-    List<String> databases = new ArrayList<String>();
-    try (ResultSet schemas = getSchemas(catalog, schemaPattern)) {
-      while (schemas.next()) {
-        String database = schemas.getString("TABLE_SCHEM");
-        if (database != null && !database.isEmpty()) databases.add(database);
-      }
+    TGetFunctionsReq req = new TGetFunctionsReq();
+    req.setSessionHandle(sessHandle);
+    req.setCatalogName(catalog);
+    req.setSchemaName(ImpalaProcedures.schemaForProcedureLookup(schemaPattern));
+    req.setFunctionName(procedureNamePattern);
+    TGetFunctionsResp resp;
+    try {
+      resp = client.GetFunctions(req);
+    } catch (TException e) {
+      throw new SQLException(e.getMessage(), "08S01", e);
     }
-    return ImpalaProcedures.procedureResult(ImpalaProcedures.collect(databases,
-        new ImpalaProcedures.DatabaseProcedures() {
-          @Override
-          public List<Object[]> inDatabase(String database) throws SQLException {
-            return proceduresIn(database, procedureNamePattern);
-          }
-        }));
-  }
-
-  private List<Object[]> proceduresIn(String database, String namePattern) throws SQLException {
-    List<Object[]> rows = new ArrayList<Object[]>();
-    try (Statement statement = connection.createStatement();
-         ResultSet rs = statement.executeQuery(ImpalaProcedures.showProceduresSql(database))) {
-      while (rs.next()) {
-        String name = rs.getString("name");
-        if (!ImpalaProcedures.nameMatches(namePattern, name)) continue;
-        rows.add(ImpalaProcedures.procedureRow(database, name, rs.getString("dialect")));
-      }
-    }
-    return rows;
+    Utils.verifySuccess(resp.getStatus());
+    ResultSet server = new HiveQueryResultSet.Builder(connection)
+        .setClient(client)
+        .setStmtHandle(resp.getOperationHandle())
+        .build();
+    return ImpalaProcedures.proceduresFromFunctions(server, procedureNamePattern);
   }
 
   private ResultSet emptyProcedures() throws SQLException {
@@ -1128,11 +1117,9 @@ public class HiveDatabaseMetaData implements DatabaseMetaData {
   }
 
   public boolean supportsStoredProcedures() throws SQLException {
-    try {
-      return isImpalaServer();
-    } catch (SQLException e) {
-      return false;
-    }
+    // JDBC means the {call ...} escape. prepareCall throws, and Impala
+    // accepts a procedure batch only when it starts with TSQL or LPSQL.
+    return false;
   }
 
   public boolean supportsSubqueriesInComparisons() throws SQLException {

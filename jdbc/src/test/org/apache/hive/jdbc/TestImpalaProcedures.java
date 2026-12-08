@@ -25,6 +25,8 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.sql.DatabaseMetaData;
@@ -36,15 +38,20 @@ import java.util.Collections;
 import java.util.List;
 
 import org.apache.hive.service.rpc.thrift.TCLIService.Iface;
+import org.apache.hive.service.rpc.thrift.TExecuteStatementReq;
+import org.apache.hive.service.rpc.thrift.TGetFunctionsReq;
+import org.apache.hive.service.rpc.thrift.TGetFunctionsResp;
 import org.apache.hive.service.rpc.thrift.TGetInfoReq;
 import org.apache.hive.service.rpc.thrift.TGetInfoResp;
 import org.apache.hive.service.rpc.thrift.TGetInfoValue;
+import org.apache.hive.service.rpc.thrift.TGetSchemasReq;
 import org.apache.hive.service.rpc.thrift.TProtocolVersion;
 import org.apache.hive.service.rpc.thrift.TSessionHandle;
 import org.apache.hive.service.rpc.thrift.TStatus;
 import org.apache.hive.service.rpc.thrift.TStatusCode;
 import org.apache.thrift.TException;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
 /** Procedure metadata that the Hive JDBC driver adds when the server is Impala. */
 public class TestImpalaProcedures {
@@ -65,9 +72,39 @@ public class TestImpalaProcedures {
   }
 
   @Test
-  public void showProceduresSqlQuotesTheDatabase() {
-    assertEquals("SHOW PROCEDURES IN `default`", ImpalaProcedures.showProceduresSql("default"));
-    assertEquals("SHOW PROCEDURES IN `a``b`", ImpalaProcedures.showProceduresSql("a`b"));
+  public void matchAllSchemaPatternsStaySchemaScoped() {
+    assertEquals("_%", ImpalaProcedures.schemaForProcedureLookup(null));
+    assertEquals("_%", ImpalaProcedures.schemaForProcedureLookup(""));
+    assertEquals("_%", ImpalaProcedures.schemaForProcedureLookup("%"));
+    assertEquals("sales%", ImpalaProcedures.schemaForProcedureLookup("sales%"));
+    assertEquals("dm\\_iscra", ImpalaProcedures.schemaForProcedureLookup("dm\\_iscra"));
+    assertFalse(ImpalaProcedures.schemaSelectsProcedures(null));
+    assertFalse(ImpalaProcedures.schemaSelectsProcedures(""));
+    assertFalse(ImpalaProcedures.schemaSelectsProcedures("%"));
+    assertTrue(ImpalaProcedures.schemaSelectsProcedures("_%"));
+    assertTrue(ImpalaProcedures.schemaSelectsProcedures("default"));
+  }
+
+  @Test
+  public void proceduresFromFunctionsKeepsMarkerRows() throws SQLException {
+    ResultSet functions = ImpalaProcedures.functionResult(Arrays.asList(
+        new Object[] { null, "sales", "add_up", "stored procedure", Integer.valueOf(0), "add_up" },
+        new Object[] { null, "sales", "abs", "", Integer.valueOf(1), "abs(DOUBLE)" },
+        new Object[] { null, "sales", "axb", "stored procedure", Integer.valueOf(0), "axb" }));
+    ResultSet procedures = ImpalaProcedures.proceduresFromFunctions(functions, "a%");
+    assertTrue(procedures.next());
+    assertEquals("sales", procedures.getString("PROCEDURE_SCHEM"));
+    assertEquals("add_up", procedures.getString("PROCEDURE_NAME"));
+    assertEquals("stored procedure", procedures.getString("REMARKS"));
+    assertEquals(DatabaseMetaData.procedureResultUnknown, procedures.getShort("PROCEDURE_TYPE"));
+    assertEquals("add_up", procedures.getString("SPECIFIC_NAME"));
+    assertTrue(procedures.next());
+    assertEquals("axb", procedures.getString("PROCEDURE_NAME"));
+    assertFalse(procedures.next());
+    assertTrue(functions.isClosed());
+    assertFalse(ImpalaProcedures.proceduresFromFunctions(ImpalaProcedures.functionResult(
+        Collections.singletonList(new Object[] {
+            null, "sales", "axb", "stored procedure", Integer.valueOf(0), "axb" })), "a.b").next());
   }
 
   @Test
@@ -138,61 +175,6 @@ public class TestImpalaProcedures {
   }
 
   @Test
-  public void oneDatabaseFailureKeepsEarlierRows() throws SQLException {
-    List<Object[]> rows = ImpalaProcedures.collect(Arrays.asList("kept", "broken", "later"),
-        new ImpalaProcedures.DatabaseProcedures() {
-          @Override
-          public List<Object[]> inDatabase(String database) throws SQLException {
-            if ("broken".equals(database)) {
-              throw new SQLException("authorization denied");
-            }
-            if ("later".equals(database)) {
-              return Collections.singletonList(
-                  ImpalaProcedures.procedureRow(database, "after", "LPSQL"));
-            }
-            return Collections.singletonList(
-                ImpalaProcedures.procedureRow(database, "before", "TSQL"));
-          }
-        });
-    assertEquals(2, rows.size());
-    assertEquals("before", rows.get(0)[2]);
-    assertEquals("after", rows.get(1)[2]);
-  }
-
-  @Test
-  public void unsupportedShowStopsAndTransportIsRethrown() throws SQLException {
-    List<Object[]> rows = ImpalaProcedures.collect(Arrays.asList("kept", "old", "never"),
-        new ImpalaProcedures.DatabaseProcedures() {
-          @Override
-          public List<Object[]> inDatabase(String database) throws SQLException {
-            if ("old".equals(database)) {
-              throw new SQLException("ParseException: Syntax error in line 1");
-            }
-            if ("never".equals(database)) fail("listing should have stopped");
-            return Collections.singletonList(
-                ImpalaProcedures.procedureRow(database, "before", "TSQL"));
-          }
-        });
-    assertEquals(1, rows.size());
-    try {
-      ImpalaProcedures.collect(Collections.singletonList("down"),
-          new ImpalaProcedures.DatabaseProcedures() {
-            @Override
-            public List<Object[]> inDatabase(String database) throws SQLException {
-              throw new SQLException("connection reset", "08S01");
-            }
-          });
-      fail("transport errors must propagate");
-    } catch (SQLException expected) {
-      assertEquals("08S01", expected.getSQLState());
-    }
-    assertFalse(ImpalaProcedures.schemaSelectsProcedures(null));
-    assertFalse(ImpalaProcedures.schemaSelectsProcedures(""));
-    assertFalse(ImpalaProcedures.schemaSelectsProcedures("%"));
-    assertTrue(ImpalaProcedures.schemaSelectsProcedures("default"));
-  }
-
-  @Test
   public void hiveServerReturnsNoProcedures() throws Exception {
     HiveDatabaseMetaData meta = metadata("Apache Hive");
     assertFalse(meta.supportsStoredProcedures());
@@ -204,25 +186,49 @@ public class TestImpalaProcedures {
   @Test
   public void impalaReportsStoredProcedures() throws Exception {
     HiveDatabaseMetaData meta = metadata("Impala");
-    assertTrue(meta.supportsStoredProcedures());
+    assertFalse(meta.supportsStoredProcedures());
     assertTrue(ImpalaProcedures.isImpala("impala"));
     assertFalse(ImpalaProcedures.isImpala("Apache Hive"));
   }
 
   @Test
-  public void storedProceduresStayFalseWhenTheServerCannotBeNamed() throws Exception {
+  public void storedProceduresIsFalseWithoutAskingTheServer() throws Exception {
     HiveConnection connection = mock(HiveConnection.class);
     Iface client = mock(Iface.class);
     when(client.GetInfo(any(TGetInfoReq.class))).thenThrow(new TException("down"));
     HiveDatabaseMetaData meta = new HiveDatabaseMetaData(
         connection, client, mock(TSessionHandle.class));
     assertFalse(meta.supportsStoredProcedures());
+    verify(client, never()).GetInfo(any(TGetInfoReq.class));
+  }
+
+  @Test
+  public void impalaProceduresUseOneGetFunctionsCall() throws Exception {
+    Iface client = mock(Iface.class);
+    HiveDatabaseMetaData meta = metadata("Impala", client);
+    TGetFunctionsResp failed = new TGetFunctionsResp();
+    failed.setStatus(new TStatus(TStatusCode.ERROR_STATUS));
+    when(client.GetFunctions(any(TGetFunctionsReq.class))).thenReturn(failed);
+    try {
+      meta.getProcedures(null, null, "add%");
+      fail("error status must surface");
+    } catch (SQLException expected) {
+    }
+    ArgumentCaptor<TGetFunctionsReq> sent = ArgumentCaptor.forClass(TGetFunctionsReq.class);
+    verify(client).GetFunctions(sent.capture());
+    assertEquals("_%", sent.getValue().getSchemaName());
+    assertEquals("add%", sent.getValue().getFunctionName());
+    verify(client, never()).GetSchemas(any(TGetSchemasReq.class));
+    verify(client, never()).ExecuteStatement(any(TExecuteStatementReq.class));
   }
 
   private static HiveDatabaseMetaData metadata(String product) throws Exception {
+    return metadata(product, mock(Iface.class));
+  }
+
+  private static HiveDatabaseMetaData metadata(String product, Iface client) throws Exception {
     HiveConnection connection = mock(HiveConnection.class);
     when(connection.getProtocol()).thenReturn(TProtocolVersion.HIVE_CLI_SERVICE_PROTOCOL_V11);
-    Iface client = mock(Iface.class);
     TGetInfoResp resp = new TGetInfoResp();
     resp.setStatus(new TStatus(TStatusCode.SUCCESS_STATUS));
     TGetInfoValue value = new TGetInfoValue();
