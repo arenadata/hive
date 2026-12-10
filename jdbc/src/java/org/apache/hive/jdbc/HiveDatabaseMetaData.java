@@ -568,7 +568,7 @@ public class HiveDatabaseMetaData implements DatabaseMetaData {
     req.setSessionHandle(sessHandle);
     req.setCatalogName(catalog);
     req.setSchemaName(ImpalaProcedures.schemaForProcedureLookup(schemaPattern));
-    req.setFunctionName(procedureNamePattern);
+    req.setFunctionName(procedureNamePattern == null ? "%" : procedureNamePattern);
     TGetFunctionsResp resp;
     try {
       resp = client.GetFunctions(req);

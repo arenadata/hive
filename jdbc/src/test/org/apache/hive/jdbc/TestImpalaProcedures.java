@@ -218,8 +218,28 @@ public class TestImpalaProcedures {
     verify(client).GetFunctions(sent.capture());
     assertEquals("_%", sent.getValue().getSchemaName());
     assertEquals("add%", sent.getValue().getFunctionName());
+    sent.getValue().validate();
     verify(client, never()).GetSchemas(any(TGetSchemasReq.class));
     verify(client, never()).ExecuteStatement(any(TExecuteStatementReq.class));
+  }
+
+  @Test
+  public void nullProcedureNameIsSentAsMatchAll() throws Exception {
+    Iface client = mock(Iface.class);
+    HiveDatabaseMetaData meta = metadata("Impala", client);
+    TGetFunctionsResp failed = new TGetFunctionsResp();
+    failed.setStatus(new TStatus(TStatusCode.ERROR_STATUS));
+    when(client.GetFunctions(any(TGetFunctionsReq.class))).thenReturn(failed);
+    try {
+      meta.getProcedures(null, "sales", null);
+      fail("error status must surface");
+    } catch (SQLException expected) {
+    }
+    ArgumentCaptor<TGetFunctionsReq> sent = ArgumentCaptor.forClass(TGetFunctionsReq.class);
+    verify(client).GetFunctions(sent.capture());
+    assertEquals("sales", sent.getValue().getSchemaName());
+    assertEquals("%", sent.getValue().getFunctionName());
+    sent.getValue().validate();
   }
 
   private static HiveDatabaseMetaData metadata(String product) throws Exception {
