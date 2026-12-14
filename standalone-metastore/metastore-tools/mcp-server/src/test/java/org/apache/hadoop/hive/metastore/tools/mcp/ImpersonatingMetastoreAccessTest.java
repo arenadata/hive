@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,12 +51,14 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -79,6 +82,31 @@ public class ImpersonatingMetastoreAccessTest {
   private final ImpersonatingMetastoreAccess access =
       new ImpersonatingMetastoreAccess(login, this::open);
   private final List<ImpersonatingMetastoreAccess> pooled = new ArrayList<>();
+  /** What a test closed, in order: a client of the Metastore, or the clients as a whole. */
+  private final List<String> closings = new CopyOnWriteArrayList<>();
+  /** The clients of a Metastore with SASL: a kept client that got lost is replaced. */
+  private final ImpersonatingMetastoreAccess.Clients replaced = new ImpersonatingMetastoreAccess.Clients() {
+    @Override
+    public IMetaStoreClient open() throws MetaException {
+      return ImpersonatingMetastoreAccessTest.this.open();
+    }
+
+    @Override
+    public void close(IMetaStoreClient client) {
+      closings.add("client");
+      client.close();
+    }
+
+    @Override
+    public boolean reopensOnFailure() {
+      return true;
+    }
+
+    @Override
+    public void close() {
+      closings.add("clients");
+    }
+  };
   private final MetastoreOperation whoAmI = metastore -> {
     current.set(UserGroupInformation.getCurrentUser());
     return Map.of();
@@ -215,8 +243,6 @@ public class ImpersonatingMetastoreAccessTest {
 
   @Test
   public void theSettingGivingTheClientAUserOfItsOwnIsReported() {
-    assertThat(ImpersonatingMetastoreAccess.ownUserSetting(setting(ConfVars.USE_THRIFT_SASL, "true")),
-        is(ConfVars.USE_THRIFT_SASL.getHiveName()));
     assertThat(ImpersonatingMetastoreAccess.ownUserSetting(setting(ConfVars.METASTORE_CLIENT_AUTH_MODE, "PLAIN")),
         is(ConfVars.METASTORE_CLIENT_AUTH_MODE.getHiveName()));
     assertThat(ImpersonatingMetastoreAccess.ownUserSetting(
@@ -235,6 +261,19 @@ public class ImpersonatingMetastoreAccessTest {
         is(nullValue()));
     assertThat(ImpersonatingMetastoreAccess.ownUserSetting(
         setting(ConfVars.METASTORE_CLIENT_THRIFT_TRANSPORT_MODE, "binary")), is(nullValue()));
+    // The users of a Metastore with SASL are served with delegation tokens instead of set_ugi
+    Configuration sasl = setting(ConfVars.USE_THRIFT_SASL, "true");
+    assertThat(ImpersonatingMetastoreAccess.ownUserSetting(sasl), is(nullValue()));
+    sasl.set(ConfVars.EXECUTE_SET_UGI.getHiveName(), "false");
+    assertThat(ImpersonatingMetastoreAccess.ownUserSetting(sasl), is(nullValue()));
+  }
+
+  @Test
+  public void theClientsOfAMetastoreWithSASLConnectWithDelegationToken() {
+    assertThat(ImpersonatingMetastoreAccess.clientsOf(login, new Configuration(false)),
+        is(not(instanceOf(SaslClients.class))));
+    assertThat(ImpersonatingMetastoreAccess.clientsOf(login, setting(ConfVars.USE_THRIFT_SASL, "true")),
+        is(instanceOf(SaslClients.class)));
   }
 
   private static Configuration setting(ConfVars var, String value) {
@@ -410,13 +449,259 @@ public class ImpersonatingMetastoreAccessTest {
     assertThrows(IllegalStateException.class, () -> pool.read("alice", metastore -> Map.of()));
   }
 
+  @Test
+  public void aCallLostWithAKeptClientRunsOnceMoreOnANewClientWhenClientsGetReplaced() throws Exception {
+    ImpersonatingMetastoreAccess pool = pool(replaced);
+    pool.read("alice", metastore -> Map.of());
+    MetastoreOperation lostWithTheKeptClient = metastore -> {
+      // The kept client lost the token it was opened with, a new client gets a fresh one
+      if (metastore == opened.get(0)) {
+        throw new TTransportException("SASL negotiation failure");
+      }
+      return Map.of("run again", true);
+    };
+
+    assertThat(pool.read("alice", lostWithTheKeptClient), is(Map.of("run again", true)));
+
+    assertThat(opened, hasSize(2));
+    assertThat(closings, is(List.of("client")));
+  }
+
+  @Test
+  public void aCallLostWithANewClientIsNotRunAgain() throws Exception {
+    ImpersonatingMetastoreAccess pool = pool(replaced);
+
+    assertThrows(TTransportException.class, () -> pool.read("alice", metastore -> {
+      throw new TTransportException("Connection refused");
+    }));
+
+    assertThat(opened, hasSize(1));
+    assertThat(closings, is(List.of("client")));
+  }
+
+  @Test
+  public void aCallLostOnBothClientsFailsWithTheSecondFailure() throws Exception {
+    ImpersonatingMetastoreAccess pool = pool(replaced);
+    pool.read("alice", metastore -> Map.of());
+
+    TTransportException failure = assertThrows(TTransportException.class, () -> pool.read("alice", metastore -> {
+      throw new TTransportException(metastore == opened.get(0) ? "SASL negotiation failure" : "Connection refused");
+    }));
+
+    assertThat(failure.getMessage(), is("Connection refused"));
+    assertThat(opened, hasSize(2));
+    assertThat(closings, is(List.of("client", "client")));
+  }
+
+  @Test
+  public void aCallLostWithAKeptClientFailsWhenTheClientsDoNotReopen() throws Exception {
+    ImpersonatingMetastoreAccess pool = pool();
+    pool.read("alice", metastore -> Map.of());
+
+    assertThrows(TTransportException.class, () -> pool.read("alice", metastore -> {
+      throw new TTransportException("Connection refused");
+    }));
+
+    assertThat(opened, hasSize(1));
+    assertThat(closed.get(), is(1));
+  }
+
+  @Test
+  public void stoppingTheAccessClosesTheClientsAfterTheirClients() throws Exception {
+    ImpersonatingMetastoreAccess pool = pool(replaced);
+    pool.read("alice", metastore -> Map.of());
+
+    pool.close();
+
+    assertThat(closings, is(List.of("client", "clients")));
+  }
+
+  @Test
+  public void aSlowCloseOfAnEvictedUserHoldsNoCall() throws Exception {
+    HeldClose slow = new HeldClose();
+    // One user keeps clients, so bob evicts alice
+    ImpersonatingMetastoreAccess pool = pool(slow, EXPIRY, 1);
+    pool.read("alice", metastore -> Map.of());
+    CountDownLatch inFlight = new CountDownLatch(1);
+    CountDownLatch finish = new CountDownLatch(1);
+    ExecutorService threads = Executors.newFixedThreadPool(4);
+    try {
+      // One call of alice takes the idle client and stays in flight, another leaves a client of its own idle
+      Future<?> alices = threads.submit(() -> pool.read("alice", inFlightUntil(inFlight, finish)));
+      assertTrue(inFlight.await(30, TimeUnit.SECONDS));
+      pool.read("alice", metastore -> Map.of());
+      Future<?> evicting = threads.submit(() -> pool.read("bob", metastore -> Map.of()));
+      assertTrue(slow.closing.await(30, TimeUnit.SECONDS));
+
+      // Neither the call of alice still in flight nor a later call waits for the closing
+      finish.countDown();
+      alices.get(10, TimeUnit.SECONDS);
+      threads.submit(() -> pool.read("bob", metastore -> Map.of())).get(10, TimeUnit.SECONDS);
+
+      slow.goOn.countDown();
+      evicting.get(30, TimeUnit.SECONDS);
+    } finally {
+      threads.shutdownNow();
+    }
+
+    assertThat(closed.get(), is(2));
+  }
+
+  @Test
+  public void aSlowCloseOfAClientPutBackHoldsNoOtherCallOfTheUser() throws Exception {
+    HeldClose slow = new HeldClose();
+    ImpersonatingMetastoreAccess pool = pool(slow, EXPIRY, 1);
+    CountDownLatch firstInFlight = new CountDownLatch(1);
+    CountDownLatch secondInFlight = new CountDownLatch(1);
+    CountDownLatch firstMayFinish = new CountDownLatch(1);
+    CountDownLatch secondMayFinish = new CountDownLatch(1);
+    ExecutorService threads = Executors.newFixedThreadPool(3);
+    try {
+      Future<?> first = threads.submit(() -> pool.read("alice", inFlightUntil(firstInFlight, firstMayFinish)));
+      assertTrue(firstInFlight.await(30, TimeUnit.SECONDS));
+      Future<?> second = threads.submit(() -> pool.read("alice", inFlightUntil(secondInFlight, secondMayFinish)));
+      assertTrue(secondInFlight.await(30, TimeUnit.SECONDS));
+      // bob evicts the pool of alice while both calls of alice are in flight
+      pool.read("bob", metastore -> Map.of());
+      firstMayFinish.countDown();
+      assertTrue(slow.closing.await(30, TimeUnit.SECONDS));
+
+      // The other call of alice puts its client back without waiting for that closing
+      secondMayFinish.countDown();
+      second.get(10, TimeUnit.SECONDS);
+
+      slow.goOn.countDown();
+      first.get(30, TimeUnit.SECONDS);
+    } finally {
+      threads.shutdownNow();
+    }
+
+    assertThat(closed.get(), is(2));
+  }
+
+  @Test
+  public void aSlowCloseOfAnExpiredClientHoldsNoOtherCallOfTheUser() throws Exception {
+    HeldClose slow = new HeldClose();
+    ImpersonatingMetastoreAccess pool = pool(slow, EXPIRY, ANY_USERS);
+    CountDownLatch firstInFlight = new CountDownLatch(1);
+    CountDownLatch secondInFlight = new CountDownLatch(1);
+    CountDownLatch firstMayFinish = new CountDownLatch(1);
+    CountDownLatch secondMayFinish = new CountDownLatch(1);
+    CountDownLatch thirdInFlight = new CountDownLatch(1);
+    CountDownLatch thirdMayFinish = new CountDownLatch(1);
+    ExecutorService threads = Executors.newFixedThreadPool(4);
+    try {
+      // A burst of alice leaves an old client idle next to a fresh one, in a pool that stays
+      Future<?> first = threads.submit(() -> pool.read("alice", inFlightUntil(firstInFlight, firstMayFinish)));
+      assertTrue(firstInFlight.await(30, TimeUnit.SECONDS));
+      Future<?> second = threads.submit(() -> pool.read("alice", inFlightUntil(secondInFlight, secondMayFinish)));
+      assertTrue(secondInFlight.await(30, TimeUnit.SECONDS));
+      firstMayFinish.countDown();
+      first.get(30, TimeUnit.SECONDS);
+      nanoTime.set(Duration.ofMinutes(1).toNanos());
+      secondMayFinish.countDown();
+      second.get(30, TimeUnit.SECONDS);
+      nanoTime.set(Duration.ofMinutes(2).toNanos());
+      pool.read("alice", metastore -> Map.of());
+      nanoTime.set(EXPIRY.plusMillis(1).toNanos());
+
+      // A call of alice takes the fresh client, the next one has to close the expired one first
+      Future<?> third = threads.submit(() -> pool.read("alice", inFlightUntil(thirdInFlight, thirdMayFinish)));
+      assertTrue(thirdInFlight.await(30, TimeUnit.SECONDS));
+      Future<?> expiring = threads.submit(() -> pool.read("alice", metastore -> Map.of()));
+      assertTrue(slow.closing.await(30, TimeUnit.SECONDS));
+
+      // The call of alice that is in flight puts its client back without waiting for that closing
+      thirdMayFinish.countDown();
+      third.get(10, TimeUnit.SECONDS);
+
+      slow.goOn.countDown();
+      expiring.get(30, TimeUnit.SECONDS);
+    } finally {
+      threads.shutdownNow();
+    }
+  }
+
+  @Test
+  public void aClientThatFailsToCloseDoesNotFailTheCall() throws Exception {
+    ImpersonatingMetastoreAccess access =
+        new ImpersonatingMetastoreAccess(login, failingFirstClose(), Duration.ZERO, 0, nanoTime::get);
+    pooled.add(access);
+
+    assertThat(access.read("alice", metastore -> Map.of("answer", 1)), is(Map.of("answer", 1)));
+  }
+
+  @Test
+  public void aClientThatFailsToCloseDoesNotKeepTheOthersOpen() throws Exception {
+    // One user keeps clients, so bob evicts alice
+    ImpersonatingMetastoreAccess pool = pool(failingFirstClose(), EXPIRY, 1);
+    CyclicBarrier burst = new CyclicBarrier(3);
+    runTogether(3, () -> pool.read("alice", together(burst, new ArrayList<>())));
+
+    pool.read("bob", metastore -> Map.of());
+
+    // Three clients were idle, the closing of one of them failed
+    assertThat(closed.get(), is(2));
+  }
+
+  /** Clients whose first closing fails; every other closing closes the client. */
+  private ImpersonatingMetastoreAccess.Clients failingFirstClose() {
+    AtomicInteger toFail = new AtomicInteger(1);
+    return new ImpersonatingMetastoreAccess.Clients() {
+      @Override
+      public IMetaStoreClient open() throws MetaException {
+        return ImpersonatingMetastoreAccessTest.this.open();
+      }
+
+      @Override
+      public void close(IMetaStoreClient client) {
+        if (toFail.getAndDecrement() > 0) {
+          throw new IllegalStateException("The transport is closed already");
+        }
+        client.close();
+      }
+    };
+  }
+
+  /** Clients whose first closing waits until the test opens {@link #goOn}. */
+  private final class HeldClose implements ImpersonatingMetastoreAccess.Clients {
+    private final CountDownLatch closing = new CountDownLatch(1);
+    private final CountDownLatch goOn = new CountDownLatch(1);
+    private final AtomicInteger held = new AtomicInteger();
+
+    @Override
+    public IMetaStoreClient open() throws MetaException {
+      return ImpersonatingMetastoreAccessTest.this.open();
+    }
+
+    @Override
+    public void close(IMetaStoreClient client) {
+      if (held.getAndIncrement() == 0) {
+        closing.countDown();
+        try {
+          goOn.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
+      client.close();
+    }
+  }
+
   private ImpersonatingMetastoreAccess pool() {
-    return pool(EXPIRY, ANY_USERS);
+    return pool(this::open);
   }
 
   private ImpersonatingMetastoreAccess pool(Duration expiry, long users) {
-    ImpersonatingMetastoreAccess pool =
-        new ImpersonatingMetastoreAccess(login, this::open, expiry, users, nanoTime::get);
+    return pool(this::open, expiry, users);
+  }
+
+  private ImpersonatingMetastoreAccess pool(ImpersonatingMetastoreAccess.Clients clients) {
+    return pool(clients, EXPIRY, ANY_USERS);
+  }
+
+  private ImpersonatingMetastoreAccess pool(ImpersonatingMetastoreAccess.Clients clients, Duration expiry, long users) {
+    ImpersonatingMetastoreAccess pool = new ImpersonatingMetastoreAccess(login, clients, expiry, users, nanoTime::get);
     pooled.add(pool);
     return pool;
   }
@@ -447,6 +732,15 @@ public class ImpersonatingMetastoreAccessTest {
   private static MetastoreOperation recording(List<IMetaStoreClient> used) {
     return metastore -> {
       used.add(metastore);
+      return Map.of();
+    };
+  }
+
+  /** A call that tells it is in flight and returns once it may. */
+  private static MetastoreOperation inFlightUntil(CountDownLatch inFlight, CountDownLatch mayFinish) {
+    return metastore -> {
+      inFlight.countDown();
+      mayFinish.await(30, TimeUnit.SECONDS);
       return Map.of();
     };
   }

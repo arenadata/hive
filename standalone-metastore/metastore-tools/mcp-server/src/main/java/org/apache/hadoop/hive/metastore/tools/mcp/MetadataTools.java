@@ -135,7 +135,7 @@ public final class MetadataTools {
   }
 
   // A Metastore failure carries the stack trace of its cause after the first line of its message.
-  private static String firstLine(String message) {
+  static String firstLine(String message) {
     return message == null ? "" : message.strip().lines().findFirst().orElse("");
   }
 

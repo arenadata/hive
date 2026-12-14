@@ -226,11 +226,11 @@ public class McpServerMainTest {
             ConfVars.MCP_OAUTH2_RESOURCE.getHiveName(), "https://metastore.example.com/mcp",
             ConfVars.MCP_OAUTH2_ISSUER.getHiveName(), "https://sso.example.com/realms/hive",
             ConfVars.MCP_OAUTH2_AUDIENCE.getHiveName(), "hive-metastore",
-            ConfVars.USE_THRIFT_SASL.getHiveName(), "true")}, new PrintStream(err, true));
+            ConfVars.METASTORE_CLIENT_AUTH_MODE.getHiveName(), "PLAIN")}, new PrintStream(err, true));
 
     assertThat(exit, is(2));
     assertThat(err.toString(StandardCharsets.UTF_8), containsString("usage: mcpserver"));
-    assertThat(err.toString(StandardCharsets.UTF_8), containsString(ConfVars.USE_THRIFT_SASL.getHiveName()));
+    assertThat(err.toString(StandardCharsets.UTF_8), containsString(ConfVars.METASTORE_CLIENT_AUTH_MODE.getHiveName()));
     assertThat(err.toString(StandardCharsets.UTF_8),
         containsString("users of the tokens cannot reach the Metastore as themselves"));
   }

@@ -218,6 +218,19 @@ public class OAuth2KeycloakTest {
     assertThat(users, is(List.of("alice")));
   }
 
+  @Test
+  public void theServerStartsForAMetastoreWithSASL() throws Exception {
+    // Its users are served with delegation tokens, which need a Metastore with Kerberos that no test has here
+    startTransport("jwt", ConfVars.USE_THRIFT_SASL.getVarname(), "true");
+    when(client.getDatabases(".*")).thenReturn(List.of("default"));
+
+    HttpResponse<String> response = call("list_databases", token(CLIENT_ID, CLIENT_SECRET, SCOPE), false);
+
+    assertThat(response.statusCode(), is(200));
+    assertThat(text(response), is(LIST_DATABASES));
+    assertThat(users, is(List.of("alice")));
+  }
+
   private static ClientRepresentation client(String clientId, String secret, boolean forTheAudience) {
     ClientRepresentation client = new ClientRepresentation();
     client.setClientId(clientId);
@@ -249,7 +262,7 @@ public class OAuth2KeycloakTest {
     return mapper;
   }
 
-  private void startTransport(String validationMethod) {
+  private void startTransport(String validationMethod, String... settings) {
     stopTransport();
     users.clear();
     int port = freePort();
@@ -264,6 +277,10 @@ public class OAuth2KeycloakTest {
     conf.set(ConfVars.MCP_OAUTH2_PRINCIPAL_MAPPER_REGEX_PATTERN.getVarname(), "(.*)@example.com");
     conf.set(ConfVars.MCP_OAUTH2_RESOURCE.getVarname(), resource);
     conf.set(ConfVars.MCP_OAUTH2_SCOPE.getVarname(), SCOPE);
+    // The name and the value of each further setting of the configuration
+    for (int i = 0; i < settings.length; i += 2) {
+      conf.set(settings[i], settings[i + 1]);
+    }
     try {
       transport = HttpTransport.start(TestServer.loopback(port, null),
           TestServer.create(client, users), HttpSecurity.oauth2(conf));

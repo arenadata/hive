@@ -29,6 +29,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -201,6 +202,37 @@ public class OAuth2SecurityTest {
       assertThat(failure.getMessage(), containsString(ConfVars.MCP_OAUTH2_PRINCIPAL_MAPPER_REGEX_PATTERN.getHiveName()));
       assertThat(failure.getMessage(), containsString(pattern));
     }
+  }
+
+  @Test
+  public void aMetastoreWithSASLKeepsTheUsersOfTheTokens() throws Exception {
+    Configuration conf = oauth2Metastore(ConfVars.USE_THRIFT_SASL, "true");
+    // The settings are then looked up at the authorization server: a closed port answers at once
+    conf.set(ConfVars.MCP_OAUTH2_ISSUER.getVarname(), "https://127.0.0.1:1/realms/hive");
+
+    assertThrows(IOException.class, () -> OAuth2Security.from(conf));
+  }
+
+  @Test
+  public void theUsersOfTheTokensNeedAClientWithoutAUserOfItsOwn() {
+    Map<ConfVars, String> settings = Map.of(ConfVars.METASTORE_CLIENT_AUTH_MODE, "PLAIN",
+        ConfVars.METASTORE_CLIENT_THRIFT_TRANSPORT_MODE, "http", ConfVars.EXECUTE_SET_UGI, "false");
+    for (Map.Entry<ConfVars, String> setting : settings.entrySet()) {
+      IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+          () -> OAuth2Security.from(oauth2Metastore(setting.getKey(), setting.getValue())));
+
+      assertThat(failure.getMessage(), containsString(setting.getKey().getHiveName()));
+    }
+  }
+
+  /** The settings of OAuth 2.0, and one more setting of the client of the Metastore. */
+  private static Configuration oauth2Metastore(ConfVars var, String value) {
+    Configuration conf = new Configuration(false);
+    conf.set(ConfVars.MCP_OAUTH2_RESOURCE.getVarname(), RESOURCE);
+    conf.set(ConfVars.MCP_OAUTH2_ISSUER.getVarname(), ISSUER);
+    conf.set(ConfVars.MCP_OAUTH2_AUDIENCE.getVarname(), "hive-metastore");
+    conf.set(var.getHiveName(), value);
+    return conf;
   }
 
   private static void assertMissing(Configuration conf, ConfVars missing) throws Exception {

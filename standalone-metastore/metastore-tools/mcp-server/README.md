@@ -96,7 +96,8 @@ Hadoop ignores a property with an empty `value` element.
 
 A call waits for the Metastore up to `hive.metastore.client.socket.timeout`, 10 minutes by
 default, while the listener closes a connection that stays idle for 5 minutes. Lower the timeout
-when the clients of the server give up sooner.
+when the clients of the server give up sooner. Each attempt of a call for a delegation
+token waits for the Metastore for 30 seconds at most; a lost connection costs one more attempt.
 
 A request that carries an `Origin` header gets `403` by default, as the MCP specification asks,
 which keeps a page from reaching a local server through DNS rebinding. Under the `oauth2`
@@ -127,16 +128,34 @@ Every tool call runs as one user, on a Metastore client opened as that user:
   `hive.metastore.kerberos.keytab.file`: on the host of the Metastore, name that same keytab in
   the two settings of the server. The client of the Metastore still needs
   `hive.metastore.sasl.enabled` and `hive.metastore.kerberos.principal`.
-* over HTTP with the `oauth2` authentication: the user of the bearer token. The client names the
-  user to the Metastore the way Hive clients do without Hadoop security, and the Metastore takes
-  the name: the token is the only proof of it.
+* over HTTP with the `oauth2` authentication: the user of the bearer token. Without SASL, the
+  client names the user to the Metastore the way Hive clients do without Hadoop security, and the
+  Metastore takes the name: the token is the only proof of it.
+* over HTTP with the `oauth2` authentication and a Metastore with SASL: the user of the bearer
+  token, on a delegation token. The server logs in from its keytab, asks the Metastore for a
+  delegation token for the user and opens the client of the user with it, the way HiveServer2 does
+  with `hive.server2.enable.doAs`. The Metastore runs the calls of that client as the user and
+  audits them under the name of the user. Set the two keytab settings here: a login from a ticket
+  cache cannot log in again, so the server issues no token once that ticket has run out and the
+  connection is lost. Every client of a user has a token of its own, which is cancelled when the
+  client closes; with no kept clients (`hive.metastore.mcp.client.cache.expiry` of `0`) that is a
+  token per call. When the call on a kept client fails with a transport error, the client is
+  closed and the call runs once more on a new one, with a new token. The Metastore issues the
+  tokens while `hadoop.proxyuser.<login>.groups` and `hadoop.proxyuser.<login>.hosts` in its
+  `core-site.xml` let the login act for other users, where `<login>` is the short name of the
+  principal. The server asks for no token in advance: a Metastore that refuses to let the login
+  act for the user names the two settings in the first tool call of that user. The Metastores of
+  `hive.metastore.uris` must share their token store
+  (`hive.cluster.delegation.token.store.class`). A token the server could not cancel stays with
+  the Metastore until it expires, at `hive.cluster.delegation.token.max-lifetime`, 7 days by
+  default: after a stop without a close, or when the Metastore was away while clients closed.
+  After a Metastore that fails slowly, no token is asked for or cancelled for a minute.
 
 The users of the tokens need a Metastore client that carries no identity of its own. With
-`oauth2` the server does not start while `hive.metastore.sasl.enabled` is on,
-`hive.metastore.client.auth.mode` is `PLAIN`, `hive.metastore.client.thrift.transport.mode` is
-`http` or `hive.metastore.execute.setugi` is off: such a client connects as one user of its own
-for everybody, or fails for every user but the login. A Metastore with SASL is served by the login
-alone, with the `none` authentication.
+`oauth2` the server does not start while `hive.metastore.client.auth.mode` is `PLAIN`,
+`hive.metastore.client.thrift.transport.mode` is `http`, or the Metastore is without SASL and
+`hive.metastore.execute.setugi` is off: such a client connects as one user of its own for
+everybody, or fails for every user but the login.
 
 The HTTP transport also does not start while `HADOOP_USER_NAME` or `HADOOP_PROXY_USER` is set in
 the environment: the client of the Metastore would connect as that user for every request. Over
