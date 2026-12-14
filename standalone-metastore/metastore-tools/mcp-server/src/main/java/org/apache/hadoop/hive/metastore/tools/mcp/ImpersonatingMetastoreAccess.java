@@ -101,27 +101,60 @@ final class ImpersonatingMetastoreAccess implements MetastoreAccess, AutoCloseab
   }
 
   /**
-   * Creates the access to the Metastore of the configuration. It logs in from the keytab when
-   * Hadoop security is on and both {@code hive.metastore.kerberos.principal} and
-   * {@code hive.metastore.kerberos.keytab.file} are set. The clients of a user are kept for
-   * {@code hive.metastore.mcp.client.cache.expiry} and the users keeping them are at most
-   * {@code hive.metastore.mcp.client.cache.num}.
+   * Creates the access to the Metastore of the configuration. With Hadoop security on, it logs
+   * in from the keytab when {@code hive.metastore.mcp.kerberos.principal} and
+   * {@code hive.metastore.mcp.kerberos.keytab.file} are both set, and keeps the login of the
+   * process otherwise, which Hadoop takes from the ticket cache if there is one. The clients of
+   * a user are kept for {@code hive.metastore.mcp.client.cache.expiry} and the users keeping
+   * them are at most {@code hive.metastore.mcp.client.cache.num}.
    *
    * @param conf the configuration
    * @return the access
    * @throws IOException if the login fails
+   * @throws IllegalArgumentException if only one of the two settings of the keytab is set
    */
   static ImpersonatingMetastoreAccess create(Configuration conf) throws IOException {
+    requireWholeKeytab(conf);
     UserGroupInformation.setConfiguration(conf);
-    String principal = conf.get(ConfVars.KERBEROS_PRINCIPAL.getVarname());
-    String keytab = conf.get(ConfVars.KERBEROS_KEYTAB_FILE.getVarname());
-    if (UserGroupInformation.isSecurityEnabled() && principal != null && keytab != null) {
-      UserGroupInformation.loginUserFromKeytab(SecurityUtil.getServerPrincipal(principal, "0.0.0.0"), keytab);
-    }
+    loginFromKeytab(conf);
     return new ImpersonatingMetastoreAccess(UserGroupInformation.getLoginUser(),
         () -> new HiveMetaStoreClientBuilder(conf, false).withRetry(null).threadSafe().build(),
         Duration.ofMillis(MetastoreConf.getTimeVar(conf, ConfVars.MCP_CLIENT_CACHE_EXPIRY, TimeUnit.MILLISECONDS)),
         MetastoreConf.getLongVar(conf, ConfVars.MCP_CLIENT_CACHE_SIZE), Ticker.systemTicker());
+  }
+
+  // The server often runs on another host than the Metastore, where the keytab of the Metastore is not at hand
+  private static void loginFromKeytab(Configuration conf) throws IOException {
+    String principal = MetastoreConf.getVar(conf, ConfVars.MCP_KERBEROS_PRINCIPAL).trim();
+    String keytab = MetastoreConf.getVar(conf, ConfVars.MCP_KERBEROS_KEYTAB_FILE).trim();
+    if (!UserGroupInformation.isSecurityEnabled() || principal.isEmpty()) {
+      return;
+    }
+    String service = SecurityUtil.getServerPrincipal(principal, "0.0.0.0");
+    try {
+      UserGroupInformation.loginUserFromKeytab(service, keytab);
+    } catch (IOException e) {
+      throw new IOException("Unable to log in as " + service + " from the keytab of "
+          + ConfVars.MCP_KERBEROS_KEYTAB_FILE.getHiveName() + ", " + keytab + ": " + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Checks that the principal and the keytab file of the server are set together.
+   *
+   * @param conf the configuration
+   * @throws IllegalArgumentException if only one of them is set
+   */
+  static void requireWholeKeytab(Configuration conf) {
+    boolean principalSet = !MetastoreConf.getVar(conf, ConfVars.MCP_KERBEROS_PRINCIPAL).trim().isEmpty();
+    boolean keytabSet = !MetastoreConf.getVar(conf, ConfVars.MCP_KERBEROS_KEYTAB_FILE).trim().isEmpty();
+    if (principalSet == keytabSet) {
+      return;
+    }
+    ConfVars missing = principalSet ? ConfVars.MCP_KERBEROS_KEYTAB_FILE : ConfVars.MCP_KERBEROS_PRINCIPAL;
+    throw new IllegalArgumentException(missing.getHiveName() + " is not configured: the keytab login takes "
+        + ConfVars.MCP_KERBEROS_PRINCIPAL.getHiveName() + " and " + ConfVars.MCP_KERBEROS_KEYTAB_FILE.getHiveName()
+        + " together");
   }
 
   /**

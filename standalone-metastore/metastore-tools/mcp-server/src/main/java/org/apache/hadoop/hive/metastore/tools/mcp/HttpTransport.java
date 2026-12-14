@@ -18,6 +18,8 @@
  */
 package org.apache.hadoop.hive.metastore.tools.mcp;
 
+import io.modelcontextprotocol.server.transport.DefaultServerTransportSecurityValidator;
+import io.modelcontextprotocol.server.transport.ServerHttpHeaderValidator;
 import jakarta.servlet.DispatcherType;
 import org.eclipse.jetty.ee11.servlet.FilterHolder;
 import org.eclipse.jetty.ee11.servlet.ServletContextHandler;
@@ -36,6 +38,7 @@ import org.slf4j.LoggerFactory;
 import java.net.URI;
 import java.security.KeyStore;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -99,7 +102,8 @@ public final class HttpTransport implements AutoCloseable {
 
     ServletContextHandler context = new ServletContextHandler(ServletContextHandler.NO_SESSIONS);
     context.setContextPath("/");
-    ServletHolder servlet = new ServletHolder(DualEraServlet.of(mcp, ENDPOINT));
+    ServletHolder servlet = new ServletHolder(DualEraServlet.of(mcp, ENDPOINT,
+        headerValidator(settings.allowedOrigins(), settings.allowedHosts())));
     servlet.setAsyncSupported(true);
     context.addServlet(servlet, ENDPOINT);
     FilterHolder filter = new FilterHolder(security.filter());
@@ -161,6 +165,11 @@ public final class HttpTransport implements AutoCloseable {
       throw new IllegalStateException("Unable to stop the HTTP listener", e);
     }
     server.destroy();
+  }
+
+  // The validator of the SDK refuses the Origin of a web page and the Host of a rebound name
+  private static ServerHttpHeaderValidator headerValidator(List<String> origins, List<String> hosts) {
+    return DefaultServerTransportSecurityValidator.builder().allowedOrigins(origins).allowedHosts(hosts).build();
   }
 
   private static SslContextFactory.Server sslContextFactory(TlsSettings tls) {

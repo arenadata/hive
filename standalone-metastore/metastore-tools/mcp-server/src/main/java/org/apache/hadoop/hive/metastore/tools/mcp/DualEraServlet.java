@@ -20,6 +20,7 @@ package org.apache.hadoop.hive.metastore.tools.mcp;
 
 import io.modelcontextprotocol.modern.server.transport.HttpServletMcpTransport;
 import io.modelcontextprotocol.server.transport.HttpServletStatelessServerTransport;
+import io.modelcontextprotocol.server.transport.ServerHttpHeaderValidator;
 import jakarta.servlet.Servlet;
 import jakarta.servlet.ServletConfig;
 import jakarta.servlet.ServletException;
@@ -44,16 +45,18 @@ final class DualEraServlet extends HttpServlet {
     this.legacy = legacy;
   }
 
-  static DualEraServlet of(MetadataMcpServer mcp, String endpoint) {
+  static DualEraServlet of(MetadataMcpServer mcp, String endpoint, ServerHttpHeaderValidator headerValidator) {
     HttpServlet modern = HttpServletMcpTransport.builder(mcp.modern())
         .jsonMapper(mcp.jsonMapper())
         .endpoint(endpoint)
         .contextExtractor(mcp::transportContext)
+        .httpHeaderValidator(headerValidator)
         .build();
     HttpServletStatelessServerTransport legacy = HttpServletStatelessServerTransport.builder()
         .jsonMapper(mcp.jsonMapper())
         .messageEndpoint(endpoint)
         .contextExtractor(mcp::transportContext)
+        .httpHeaderValidator(headerValidator)
         .build();
     legacy.setMcpHandler(mcp.legacy());
     return new DualEraServlet(modern, legacy);

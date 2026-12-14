@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
@@ -63,6 +64,35 @@ public class HttpSettingsTest {
 
     assertThat(HttpSettings.from(conf).host(), is(nullValue()));
     assertThat(new HttpSettings("", 15000, 8, 64, Duration.ofMinutes(1), null).host(), is(nullValue()));
+  }
+
+  @Test
+  public void noWebPageIsAnsweredAndAnyHostGoesByDefault() throws Exception {
+    assertThat(HttpSettings.from(new Configuration(false)).allowedOrigins(), is(List.of()));
+    assertThat(HttpSettings.from(new Configuration(false)).allowedHosts(), is(List.of()));
+  }
+
+  @Test
+  public void theAllowedOriginsAndHostsAreRead() throws Exception {
+    Configuration conf = new Configuration(false);
+    conf.set(ConfVars.MCP_HTTP_ALLOWED_ORIGINS.getHiveName(),
+        " https://ui.example.com , https://tools.example.com:8443 ");
+    conf.set(ConfVars.MCP_HTTP_ALLOWED_HOSTS.getVarname(), "metastore.example.com:15000, localhost:*");
+
+    assertThat(HttpSettings.from(conf).allowedOrigins(),
+        is(List.of("https://ui.example.com", "https://tools.example.com:8443")));
+    assertThat(HttpSettings.from(conf).allowedHosts(),
+        is(List.of("metastore.example.com:15000", "localhost:*")));
+  }
+
+  @Test
+  public void emptyEntriesOfTheOriginsAndHostsAreDropped() throws Exception {
+    Configuration conf = new Configuration(false);
+    conf.set(ConfVars.MCP_HTTP_ALLOWED_ORIGINS.getHiveName(), " , ,");
+    conf.set(ConfVars.MCP_HTTP_ALLOWED_HOSTS.getHiveName(), ",");
+
+    assertThat(HttpSettings.from(conf).allowedOrigins(), is(List.of()));
+    assertThat(HttpSettings.from(conf).allowedHosts(), is(List.of()));
   }
 
   @Test

@@ -45,7 +45,12 @@ final class TestServer {
 
   /** The listener on the loopback address; port 0 picks a free one. */
   static HttpSettings loopback(int port, TlsSettings tls) {
-    return new HttpSettings("127.0.0.1", port, 2, 8, Duration.ofSeconds(30), tls);
+    return loopback(port, tls, List.of(), List.of());
+  }
+
+  /** The same, answering only to the given origins and hosts. */
+  static HttpSettings loopback(int port, TlsSettings tls, List<String> origins, List<String> hosts) {
+    return new HttpSettings("127.0.0.1", port, 2, 8, Duration.ofSeconds(30), tls, origins, hosts);
   }
 
   static MetadataMcpServer create(IMetaStoreClient client, List<String> users) {

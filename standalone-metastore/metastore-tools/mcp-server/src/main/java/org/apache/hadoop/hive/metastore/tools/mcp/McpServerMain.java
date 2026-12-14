@@ -49,7 +49,7 @@ public final class McpServerMain {
    * @param args the command line
    * @param err where the failures are reported
    * @return the exit code: 0 when the server stopped, 1 when it could not run, 2 for a command
-   *         line, a listener setting or an environment it cannot use
+   *         line, a setting or an environment it cannot use
    */
   static int run(String[] args, PrintStream err) {
     ServerSettings settings;
@@ -70,6 +70,7 @@ public final class McpServerMain {
     HttpSecurity security;
     try {
       conf = settings.configure();
+      ImpersonatingMetastoreAccess.requireWholeKeytab(conf);
       if (settings.transport(conf) == ServerSettings.Transport.STDIO) {
         // Over stdio the login is the only user, and an environment may name it as well as the OS does
         listener = null;

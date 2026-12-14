@@ -57,11 +57,14 @@ in name order. A later resource wins over an earlier one. The Metastore is the o
 | `hive.metastore.mcp.http.bind.host` | `localhost` | address the HTTP listener binds to; `0.0.0.0` or a blank value binds every address |
 | `hive.metastore.mcp.http.port` | `15000` | port of the HTTP listener, 0 picks a free one |
 | `hive.metastore.mcp.http.threadpool.min`, `.max`, `.idle` | `8`, `64`, `60000ms` | the thread pool of the HTTP listener |
+| `hive.metastore.mcp.http.allowed.origins` | empty | the origins a request may name in its `Origin` header; a request of another origin gets `403`. The listener sends no CORS headers, so a page reaches the endpoint only from its own origin |
+| `hive.metastore.mcp.http.allowed.hosts` | empty | the hosts a request may name in its `Host` header, `metastore.example.com:15000` or `metastore.example.com:*` for any port; a request naming another host gets `421`. Any host when empty |
 | `hive.metastore.mcp.use.ssl` | `false` | serve the HTTP listener over TLS |
 | `hive.metastore.mcp.keystore.path`, `.password`, `.type` | empty | the keystore of the listener; an empty type is the default type of the JVM |
 | `hive.metastore.mcp.auth` | `none` | `none` or `oauth2`, see below |
 | `hive.metastore.mcp.client.cache.expiry` | `300s` | how long an unused Metastore client is kept; `0` opens one for every call |
 | `hive.metastore.mcp.client.cache.num` | `1000` | how many users keep Metastore clients |
+| `hive.metastore.mcp.kerberos.principal`, `.keytab.file` | empty | the principal and the keytab the server logs in from with Hadoop security on |
 
 #### stdio
 
@@ -95,6 +98,15 @@ A call waits for the Metastore up to `hive.metastore.client.socket.timeout`, 10 
 default, while the listener closes a connection that stays idle for 5 minutes. Lower the timeout
 when the clients of the server give up sooner.
 
+A request that carries an `Origin` header gets `403` by default, as the MCP specification asks,
+which keeps a page from reaching a local server through DNS rebinding. Under the `oauth2`
+authentication a request without a valid token gets `401` first. Name the origins not to refuse in
+`hive.metastore.mcp.http.allowed.origins`. The listener sends no CORS headers, so a page can call
+the endpoint only from its own origin: serve the page and `/mcp` from one origin, behind one
+reverse proxy, and name that origin. Name the hosts of the listener in
+`hive.metastore.mcp.http.allowed.hosts`, each with its port or with `*` for any port, and the
+requests that name another host get `421`.
+
 To serve TLS, put the key and the certificate of the listener in a keystore and set
 `hive.metastore.mcp.keystore.path`, `.password` and `.type`, then
 `hive.metastore.mcp.use.ssl` to `true`; the endpoint is `https://<host>:<port>/mcp`. The listener
@@ -106,8 +118,15 @@ Metastore.
 Every tool call runs as one user, on a Metastore client opened as that user:
 
 * over stdio, or over HTTP with the `none` authentication: the login of the process. With Hadoop
-  security on, the server logs in from `hive.metastore.kerberos.principal` and
-  `hive.metastore.kerberos.keytab.file` when both are set.
+  security on, the server logs in from the keytab of `hive.metastore.mcp.kerberos.keytab.file`
+  as the principal of `hive.metastore.mcp.kerberos.principal`, where `_HOST` is the host of the
+  server. Set both or neither: with one of them alone the server does not start, whatever
+  `hadoop.security.authentication` says. Without Hadoop security the two have no effect. Without
+  a keytab login the server keeps the login of its user, which Hadoop takes from the ticket cache
+  if there is one. The login reads neither `hive.metastore.kerberos.principal` nor
+  `hive.metastore.kerberos.keytab.file`: on the host of the Metastore, name that same keytab in
+  the two settings of the server. The client of the Metastore still needs
+  `hive.metastore.sasl.enabled` and `hive.metastore.kerberos.principal`.
 * over HTTP with the `oauth2` authentication: the user of the bearer token. The client names the
   user to the Metastore the way Hive clients do without Hadoop security, and the Metastore takes
   the name: the token is the only proof of it.

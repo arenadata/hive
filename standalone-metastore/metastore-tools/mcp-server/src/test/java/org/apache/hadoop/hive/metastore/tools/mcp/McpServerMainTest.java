@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -173,6 +174,22 @@ public class McpServerMainTest {
     assertThat(err.toString(StandardCharsets.UTF_8), containsString("usage: mcpserver"));
     assertThat(err.toString(StandardCharsets.UTF_8),
         containsString("hive.metastore.mcp.oauth2.resource is not configured"));
+    assertThat(err.toString(StandardCharsets.UTF_8), not(containsString("\tat org.apache.hadoop")));
+  }
+
+  @Test
+  public void aKeytabWithoutAPrincipalEndsWithTheUsage(@TempDir Path conf) throws Exception {
+    System.setIn(new ByteArrayInputStream(new byte[0]));
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+
+    int exit = McpServerMain.run(new String[] {"--conf",
+        writeConf(conf, ConfVars.MCP_KERBEROS_KEYTAB_FILE.getHiveName(), "/nowhere/mcp.keytab")},
+        new PrintStream(err, true));
+
+    assertThat(exit, is(2));
+    assertThat(err.toString(StandardCharsets.UTF_8), containsString("usage: mcpserver"));
+    assertThat(err.toString(StandardCharsets.UTF_8),
+        containsString("hive.metastore.mcp.kerberos.principal is not configured"));
     assertThat(err.toString(StandardCharsets.UTF_8), not(containsString("\tat org.apache.hadoop")));
   }
 

@@ -31,11 +31,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -207,6 +212,48 @@ public class HttpTransportTest {
   }
 
   @Test
+  public void aRequestOfAWebPageIsRefused() throws Exception {
+    // A web page names itself in the Origin header of every request it makes
+    assertThat(modernWithOrigin("https://evil.example").statusCode(), is(403));
+    assertThat(legacy("tools/list", Map.of(), null, Map.of("Origin", "https://evil.example")).statusCode(), is(403));
+    assertThat(legacy("tools/list", Map.of(), null).statusCode(), is(200));
+  }
+
+  @Test
+  public void aRequestOfAnAllowedOriginIsServed() throws Exception {
+    restart(TestServer.loopback(0, null, List.of("https://ui.example.com"), List.of()));
+
+    assertThat(modernWithOrigin("https://ui.example.com").statusCode(), is(200));
+    assertThat(modernWithOrigin("https://evil.example").statusCode(), is(403));
+    assertThat(legacy("tools/list", Map.of(), null, Map.of("Origin", "https://ui.example.com")).statusCode(), is(200));
+    assertThat(legacy("tools/list", Map.of(), null, Map.of("Origin", "https://evil.example")).statusCode(), is(403));
+  }
+
+  @Test
+  public void aRequestNamingAnotherHostIsRefused() throws Exception {
+    restart(TestServer.loopback(0, null, List.of(), List.of("127.0.0.1:*")));
+
+    // The name in the Host header is what a rebound DNS name brings along
+    assertThat(rawStatus("evil.example:15000", legacyRequest("tools/list", Map.of()), NO_HEADERS), is("421"));
+    assertThat(rawStatus("evil.example:15000", statelessRequest(McpSchema.METHOD_TOOLS_LIST, Map.of()),
+        modernHeaders(McpSchema.METHOD_TOOLS_LIST, null)), is("421"));
+    assertThat(rawStatus("127.0.0.1:" + transport.port(), legacyRequest("tools/list", Map.of()), NO_HEADERS),
+        is("200"));
+    assertThat(rawStatus("127.0.0.1:" + transport.port(), statelessRequest(McpSchema.METHOD_TOOLS_LIST, Map.of()),
+        modernHeaders(McpSchema.METHOD_TOOLS_LIST, null)), is("200"));
+  }
+
+  @Test
+  public void aHostWithAnyPortIsAnsweredWithAndWithoutAPort() throws Exception {
+    // A request that goes through a reverse proxy on the default port names the host without one
+    restart(TestServer.loopback(0, null, List.of(), List.of("localhost:*")));
+
+    assertThat(rawStatus("localhost", legacyRequest("tools/list", Map.of()), NO_HEADERS), is("200"));
+    assertThat(rawStatus("localhost:" + transport.port(), legacyRequest("tools/list", Map.of()), NO_HEADERS),
+        is("200"));
+  }
+
+  @Test
   public void theUriPointsAtTheEndpointOnTheBoundPort() {
     URI uri = transport.uri();
 
@@ -282,12 +329,56 @@ public class HttpTransportTest {
 
   private HttpResponse<String> legacy(String method, Map<String, Object> params, String user)
       throws Exception {
+    return legacy(method, params, user, NO_HEADERS);
+  }
+
+  private HttpResponse<String> legacy(String method, Map<String, Object> params, String user,
+      Map<String, String> headers) throws Exception {
+    return post("/mcp", legacyRequest(method, params), user, headers);
+  }
+
+  private static Map<String, Object> legacyRequest(String method, Map<String, Object> params) {
     Map<String, Object> request = new LinkedHashMap<>();
     request.put("jsonrpc", "2.0");
     request.put("id", 1);
     request.put("method", method);
     request.put("params", params);
-    return post("/mcp", request, user, NO_HEADERS);
+    return request;
+  }
+
+  private static Map<String, String> withOrigin(Map<String, String> headers, String origin) {
+    Map<String, String> with = new LinkedHashMap<>(headers);
+    with.put("Origin", origin);
+    return with;
+  }
+
+  private HttpResponse<String> modernWithOrigin(String origin) throws Exception {
+    return post("/mcp", statelessRequest(McpSchema.METHOD_TOOLS_LIST, Map.of()), null,
+        withOrigin(modernHeaders(McpSchema.METHOD_TOOLS_LIST, null), origin));
+  }
+
+  private void restart(HttpSettings settings) throws Exception {
+    transport.close();
+    transport = HttpTransport.start(settings, TestServer.create(client, users), TestServer.USER_SECURITY);
+  }
+
+  /** Posts a request over a plain socket, with the Host header of the caller's choice. */
+  private String rawStatus(String host, Map<String, Object> request, Map<String, String> headers)
+      throws Exception {
+    byte[] body = JSON.writeValueAsBytes(request);
+    StringBuilder head = new StringBuilder("POST /mcp HTTP/1.1\r\nHost: " + host + "\r\n"
+        + "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n");
+    headers.forEach((name, value) -> head.append(name).append(": ").append(value).append("\r\n"));
+    head.append("Content-Length: ").append(body.length).append("\r\nConnection: close\r\n\r\n");
+    try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), transport.port())) {
+      socket.setSoTimeout(10_000);
+      socket.getOutputStream().write(head.toString().getBytes(StandardCharsets.UTF_8));
+      socket.getOutputStream().write(body);
+      BufferedReader answer = new BufferedReader(
+          new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+      // The status line is HTTP/1.1 followed by the three digits of the status
+      return answer.readLine().substring("HTTP/1.1 ".length(), "HTTP/1.1 ".length() + 3);
+    }
   }
 
   private HttpResponse<String> modern(String method, String name, Map<String, Object> params,

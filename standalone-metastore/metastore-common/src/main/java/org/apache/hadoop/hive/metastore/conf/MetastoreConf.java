@@ -1975,6 +1975,17 @@ public class MetastoreConf {
         60_000L,
         "The idle time in milliseconds of a thread of the HTTP listener of the Metastore MCP server."
     ),
+    MCP_HTTP_ALLOWED_ORIGINS("metastore.mcp.http.allowed.origins", "hive.metastore.mcp.http.allowed.origins", "",
+        "The origins, separated by commas, that the HTTP listener of the Metastore MCP server does not refuse: a request " +
+            "that carries an Origin header gets 403 unless its origin is among them. The listener sends no CORS headers, " +
+            "so a web page reaches it only from its own origin."
+    ),
+    MCP_HTTP_ALLOWED_HOSTS("metastore.mcp.http.allowed.hosts", "hive.metastore.mcp.http.allowed.hosts", "",
+        "The hosts, separated by commas, that the HTTP listener of the Metastore MCP server answers to, as named in the " +
+            "Host header of a request: a host name with a port, where * stands for any port, for example " +
+            "metastore.example.com:15000 or metastore.example.com:*. A request that names another host gets 421. " +
+            "Any host goes when left empty."
+    ),
     MCP_USE_SSL("metastore.mcp.use.ssl", "hive.metastore.mcp.use.ssl", false,
         "Serve the HTTP listener of the Metastore MCP server over TLS."
     ),
@@ -2044,6 +2055,16 @@ public class MetastoreConf {
     ),
     MCP_CLIENT_CACHE_SIZE("metastore.mcp.client.cache.num", "hive.metastore.mcp.client.cache.num", 1000L,
         "The number of users the Metastore MCP server keeps a Metastore client for."
+    ),
+    MCP_KERBEROS_PRINCIPAL("metastore.mcp.kerberos.principal", "hive.metastore.mcp.kerberos.principal", "",
+        "The service principal the Metastore MCP server logs in from its keytab with. The special string _HOST is " +
+            "replaced with the host name of the server. With Hadoop security on, the server logs in from this setting " +
+            "and the keytab file together, and keeps the login of its user without them, which Hadoop takes from the " +
+            "ticket cache if there is one."
+    ),
+    MCP_KERBEROS_KEYTAB_FILE("metastore.mcp.kerberos.keytab.file", "hive.metastore.mcp.kerberos.keytab.file", "",
+        "The path to the Kerberos keytab file the Metastore MCP server logs in from, set together with " +
+            "hive.metastore.mcp.kerberos.principal: the server does not start with one of them alone."
     ),
     ICEBERG_CATALOG_SERVLET_PATH("metastore.iceberg.catalog.servlet.path",
         "hive.metastore.iceberg.catalog.servlet.path", "iceberg",

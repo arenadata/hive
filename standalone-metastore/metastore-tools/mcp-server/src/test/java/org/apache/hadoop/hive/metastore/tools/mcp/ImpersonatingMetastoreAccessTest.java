@@ -46,11 +46,13 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -85,10 +87,94 @@ public class ImpersonatingMetastoreAccessTest {
   public ImpersonatingMetastoreAccessTest() throws Exception {
   }
 
+  /** Whether the test gave the configuration of UserGroupInformation to the keytab login. */
+  private boolean configured;
+
   @AfterEach
   public void close() {
     access.close();
     pooled.forEach(ImpersonatingMetastoreAccess::close);
+    // The JVM keeps that configuration, and the other tests expect Hadoop security off
+    if (configured) {
+      UserGroupInformation.setConfiguration(new Configuration());
+    }
+  }
+
+  @Test
+  public void theServerLogsInFromItsOwnKeytab() {
+    Configuration conf = secured();
+    conf.set("hive.metastore.mcp.kerberos.principal", "mcp/server.example.com@EXAMPLE.COM");
+    conf.set("hive.metastore.mcp.kerberos.keytab.file", "/nowhere/mcp.keytab");
+
+    IOException failure = assertThrows(IOException.class, () -> create(conf));
+
+    assertThat(failure.getMessage(), containsString("Unable to log in as mcp/server.example.com@EXAMPLE.COM "
+        + "from the keytab of hive.metastore.mcp.kerberos.keytab.file, /nowhere/mcp.keytab"));
+  }
+
+  @Test
+  public void theKeytabOfTheMetastoreIsNotUsedForTheLogin() throws Exception {
+    // It belongs to the host of the Metastore, and the server may run on another one
+    Configuration conf = secured();
+    conf.set("hive.metastore.kerberos.principal", "hive/_HOST@EXAMPLE.COM");
+    conf.set("metastore.kerberos.principal", "hive/_HOST@EXAMPLE.COM");
+    conf.set("hive.metastore.kerberos.keytab.file", "/nowhere/hive.service.keytab");
+    conf.set("metastore.kerberos.keytab.file", "/nowhere/hive.service.keytab");
+
+    try (ImpersonatingMetastoreAccess created = create(conf)) {
+      assertThat(created, is(notNullValue()));
+    }
+  }
+
+  @Test
+  public void theServerKeepsTheLoginOfItsUserWithoutAKeytab() throws Exception {
+    try (ImpersonatingMetastoreAccess created = create(secured())) {
+      assertThat(created, is(notNullValue()));
+    }
+  }
+
+  @Test
+  public void theKeytabIsIgnoredWithoutHadoopSecurity() throws Exception {
+    Configuration conf = new Configuration(false);
+    conf.set("hive.metastore.mcp.kerberos.principal", "mcp/_HOST@EXAMPLE.COM");
+    conf.set("hive.metastore.mcp.kerberos.keytab.file", "/nowhere/mcp.keytab");
+
+    try (ImpersonatingMetastoreAccess created = create(conf)) {
+      assertThat(created, is(notNullValue()));
+    }
+  }
+
+  @Test
+  public void aPrincipalWithoutAKeytabIsRefused() {
+    Configuration conf = secured();
+    conf.set("hive.metastore.mcp.kerberos.principal", "mcp/_HOST@EXAMPLE.COM");
+
+    IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> create(conf));
+
+    assertThat(refused.getMessage(), containsString("hive.metastore.mcp.kerberos.keytab.file is not configured"));
+    assertThat(refused.getMessage(), containsString("hive.metastore.mcp.kerberos.principal"));
+  }
+
+  @Test
+  public void aKeytabWithoutAPrincipalIsRefused() {
+    Configuration conf = secured();
+    conf.set("hive.metastore.mcp.kerberos.keytab.file", "/nowhere/mcp.keytab");
+
+    IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> create(conf));
+
+    assertThat(refused.getMessage(), containsString("hive.metastore.mcp.kerberos.principal is not configured"));
+    assertThat(refused.getMessage(), containsString("hive.metastore.mcp.kerberos.keytab.file"));
+  }
+
+  private ImpersonatingMetastoreAccess create(Configuration conf) throws IOException {
+    configured = true;
+    return ImpersonatingMetastoreAccess.create(conf);
+  }
+
+  private static Configuration secured() {
+    Configuration conf = new Configuration(false);
+    conf.set("hadoop.security.authentication", "kerberos");
+    return conf;
   }
 
   @Test
