@@ -1953,6 +1953,98 @@ public class MetastoreConf {
         "The pattern to extract a user name. This is effective when you use RegexPrincipalMapper. For example, if " +
         "you want to extract a user name from the local part of the email claim, set this to (.*)@example.com."
     ),
+    MCP_TRANSPORT("metastore.mcp.transport", "hive.metastore.mcp.transport", "stdio",
+        new StringSetValidator("stdio", "http"),
+        "Transport of the Metastore MCP server: stdio to be started by an MCP client, http to serve Streamable HTTP."
+    ),
+    MCP_HTTP_BIND_HOST("metastore.mcp.http.bind.host", "hive.metastore.mcp.http.bind.host", "localhost",
+        "Bind host of the HTTP listener of the Metastore MCP server. 0.0.0.0, or a blank value, binds every address."
+    ),
+    MCP_HTTP_PORT("metastore.mcp.http.port", "hive.metastore.mcp.http.port", 15000, new RangeValidator(0, 65535),
+        "Port of the HTTP listener of the Metastore MCP server. 0 will let the system determine the port."
+    ),
+    MCP_HTTP_THREADPOOL_MIN("metastore.mcp.http.threadpool.min", "hive.metastore.mcp.http.threadpool.min", 8,
+        new RangeValidator(2, null),
+        "The HTTP listener of the Metastore MCP server keeps at least this many threads."
+    ),
+    MCP_HTTP_THREADPOOL_MAX("metastore.mcp.http.threadpool.max", "hive.metastore.mcp.http.threadpool.max", 64,
+        new RangeValidator(2, null),
+        "The HTTP listener of the Metastore MCP server keeps at most this many threads."
+    ),
+    MCP_HTTP_THREADPOOL_IDLE("metastore.mcp.http.threadpool.idle", "hive.metastore.mcp.http.threadpool.idle",
+        60_000L,
+        "The idle time in milliseconds of a thread of the HTTP listener of the Metastore MCP server."
+    ),
+    MCP_USE_SSL("metastore.mcp.use.ssl", "hive.metastore.mcp.use.ssl", false,
+        "Serve the HTTP listener of the Metastore MCP server over TLS."
+    ),
+    MCP_KEYSTORE_PATH("metastore.mcp.keystore.path", "hive.metastore.mcp.keystore.path", "",
+        "The keystore with the key and the certificate of the HTTP listener of the Metastore MCP server."
+    ),
+    MCP_KEYSTORE_PASSWORD("metastore.mcp.keystore.password", "hive.metastore.mcp.keystore.password", "",
+        "The password of the keystore of the HTTP listener of the Metastore MCP server."
+    ),
+    MCP_KEYSTORE_TYPE("metastore.mcp.keystore.type", "hive.metastore.mcp.keystore.type", "",
+        "The type of the keystore of the HTTP listener of the Metastore MCP server. The default type of the JVM when left out."
+    ),
+    MCP_AUTH("metastore.mcp.auth", "hive.metastore.mcp.auth", "none", new StringSetValidator("none", "oauth2"),
+        "Authentication of the HTTP listener of the Metastore MCP server (none, or oauth2)."
+    ),
+    MCP_OAUTH2_ISSUER("metastore.mcp.oauth2.issuer", "hive.metastore.mcp.oauth2.issuer", "",
+        "The authorization server's identifier, which is a URL. This is required when you use " +
+        "metastore.mcp.auth=oauth2"
+    ),
+    MCP_OAUTH2_AUDIENCE("metastore.mcp.oauth2.audience", "hive.metastore.mcp.oauth2.audience", "",
+        "The acceptable name in the audience(aud) claim. This is required when you use " +
+        "metastore.mcp.auth=oauth2"
+    ),
+    MCP_OAUTH2_VALIDATION_METHOD("metastore.mcp.oauth2.validation.method",
+        "hive.metastore.mcp.oauth2.validation.method", "jwt",
+        new StringSetValidator("jwt", "introspection"),
+        "How to evaluate an access token. When your authorization server issues opaque tokens or you need " +
+        "to consider additional security requirements such as token revocations, use introspection."
+    ),
+    MCP_OAUTH2_CLIENT_ID("metastore.mcp.oauth2.client.id", "hive.metastore.mcp.oauth2.client.id", "",
+        "The client ID to authenticate the MCP server, as a resource server, to the introspection endpoint. " +
+        "This is required to use metastore.mcp.oauth2.validation.method=introspection."
+    ),
+    MCP_OAUTH2_CLIENT_SECRET("metastore.mcp.oauth2.client.secret", "hive.metastore.mcp.oauth2.client.secret", "",
+        "The client secret to authenticate the MCP server, as a resource server, to the introspection endpoint. " +
+        "This is required to use metastore.mcp.oauth2.validation.method=introspection."
+    ),
+    MCP_OAUTH2_INTROSPECTION_CACHE_EXPIRY("metastore.mcp.oauth2.introspection.cache.expiry",
+        "hive.metastore.mcp.oauth2.introspection.cache.expiry", 60, TimeUnit.SECONDS,
+        "The expiry time of the token introspection cache. Set to 0 to disable caching."
+    ),
+    MCP_OAUTH2_INTROSPECTION_CACHE_SIZE("metastore.mcp.oauth2.introspection.cache.num",
+        "hive.metastore.mcp.oauth2.introspection.cache.num", 1000L,
+        "The number of entries of the token introspection cache."
+    ),
+    MCP_OAUTH2_PRINCIPAL_MAPPER_REGEX_FIELD("metastore.mcp.oauth2.principal.mapper.regex.username.field",
+        "hive.metastore.mcp.oauth2.principal.mapper.regex.username.field", "sub",
+        "The claim name including a username. This is effective when you use RegexPrincipalMapper. For example, if " +
+            "you want to resolve a user name from the preferred_username claim, set this to preferred_username."
+    ),
+    MCP_OAUTH2_PRINCIPAL_MAPPER_REGEX_PATTERN("metastore.mcp.oauth2.principal.mapper.regex.pattern",
+        "hive.metastore.mcp.oauth2.principal.mapper.regex.pattern", "(.*)",
+        "The pattern to extract a user name. This is effective when you use RegexPrincipalMapper. For example, if " +
+            "you want to extract a user name from the local part of the email claim, set this to (.*)@example.com."
+    ),
+    MCP_OAUTH2_RESOURCE("metastore.mcp.oauth2.resource", "hive.metastore.mcp.oauth2.resource", "",
+        "The URL by which the clients reach the MCP endpoint. This is the resource identifier of RFC 9728 and is " +
+        "required when you use metastore.mcp.auth=oauth2"
+    ),
+    MCP_OAUTH2_SCOPE("metastore.mcp.oauth2.scope", "hive.metastore.mcp.oauth2.scope", "",
+        "The scopes the access tokens must carry, separated by spaces."
+    ),
+    MCP_CLIENT_CACHE_EXPIRY("metastore.mcp.client.cache.expiry", "hive.metastore.mcp.client.cache.expiry",
+        300, TimeUnit.SECONDS,
+        "The idle time after which the Metastore MCP server closes a Metastore client it kept for a user. " +
+        "Set to 0 to open a client for every call."
+    ),
+    MCP_CLIENT_CACHE_SIZE("metastore.mcp.client.cache.num", "hive.metastore.mcp.client.cache.num", 1000L,
+        "The number of users the Metastore MCP server keeps a Metastore client for."
+    ),
     ICEBERG_CATALOG_SERVLET_PATH("metastore.iceberg.catalog.servlet.path",
         "hive.metastore.iceberg.catalog.servlet.path", "iceberg",
         "HMS Iceberg Catalog servlet path component of URL endpoint."

@@ -23,6 +23,7 @@
   <name>Hive Metastore Tools</name>
   <packaging>pom</packaging>
   <modules>
+    <module>mcp-server</module>
     <module>metastore-benchmarks</module>
     <module>tools-common</module>
   </modules>

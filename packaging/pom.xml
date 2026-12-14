@@ -443,6 +443,18 @@
       <artifactId>hive-standalone-metastore-rest-catalog</artifactId>
       <version>${project.version}</version>
     </dependency>
+    <!-- The jar already carries what it needs besides the Hive lib directory -->
+    <dependency>
+      <groupId>org.apache.hive</groupId>
+      <artifactId>hive-metastore-mcp-server</artifactId>
+      <version>${project.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
     <dependency>
       <groupId>org.apache.hadoop</groupId>
       <artifactId>hadoop-hdfs-client</artifactId>
