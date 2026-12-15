@@ -40,6 +40,8 @@ final class TestServer {
 
   static final String VERSION = "1.0-test";
 
+  static final MetastoreDefaults DEFAULTS = new MetastoreDefaults("hive", "__HIVE_DEFAULT_PARTITION__");
+
   private TestServer() {
   }
 
@@ -57,6 +59,6 @@ final class TestServer {
     return new MetadataMcpServer(VERSION, (user, operation) -> {
       users.add(user);
       return operation.run(client);
-    });
+    }, DEFAULTS);
   }
 }

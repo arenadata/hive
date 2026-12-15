@@ -88,7 +88,7 @@ public class StdioTransportTest {
 
   @Test
   public void servesAClientWithAnInitializeHandshake() throws Exception {
-    when(client.getDatabases(".*")).thenReturn(List.of("default"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default"));
     write(request(1, "initialize", Map.of(
         "protocolVersion", "2025-11-25", "capabilities", Map.of(),
         "clientInfo", Map.of("name", "test-client", "version", "1.0"))));
@@ -105,13 +105,13 @@ public class StdioTransportTest {
 
     assertThat(called.get("id").asInt(), is(2));
     assertThat(called.get("result").get("content").get(0).get("text").asText(),
-        is("{\"databases\":[\"default\"],\"truncated\":false}"));
+        is("{\"catalog\":\"hive\",\"databases\":[\"default\"],\"truncated\":false}"));
     assertThat(users, is(Collections.singletonList(null)));
   }
 
   @Test
   public void servesAStatelessClient() throws Exception {
-    when(client.getDatabases(".*")).thenReturn(List.of("default"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default"));
     write(stateless(1, McpSchema.METHOD_TOOLS_LIST, Map.of()));
     List<String> names = new ArrayList<>();
     for (JsonNode tool : nextAnswer().get("result").get("tools")) {
@@ -119,7 +119,9 @@ public class StdioTransportTest {
     }
 
     assertThat(names, containsInAnyOrder(
-        "list_databases", "list_tables", "describe_table", "list_partitions", "get_table_statistics"));
+        "list_databases", "list_catalogs", "list_tables", "describe_table", "describe_tables", "search_columns",
+        "list_partitions", "get_partition_statistics", "get_table_statistics",
+        "describe_database", "list_functions", "list_stored_procedures", "get_stored_procedure"));
 
     write(stateless(2, McpSchema.METHOD_TOOLS_CALL,
         Map.of("name", "list_databases", "arguments", Map.of())));
@@ -128,7 +130,7 @@ public class StdioTransportTest {
     assertThat(called.get("id").asInt(), is(2));
     assertThat(called.get("result").get("isError").asBoolean(), is(false));
     assertThat(called.get("result").get("content").get(0).get("text").asText(),
-        is("{\"databases\":[\"default\"],\"truncated\":false}"));
+        is("{\"catalog\":\"hive\",\"databases\":[\"default\"],\"truncated\":false}"));
   }
 
   @Test

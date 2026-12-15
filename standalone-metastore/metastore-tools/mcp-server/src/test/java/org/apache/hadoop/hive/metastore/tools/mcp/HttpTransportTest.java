@@ -101,12 +101,14 @@ public class HttpTransportTest {
 
     assertThat(response.statusCode(), is(200));
     assertThat(toolNames(JSON.readTree(response.body()).get("result")), containsInAnyOrder(
-        "list_databases", "list_tables", "describe_table", "list_partitions", "get_table_statistics"));
+        "list_databases", "list_catalogs", "list_tables", "describe_table", "describe_tables", "search_columns",
+        "list_partitions", "get_partition_statistics", "get_table_statistics",
+        "describe_database", "list_functions", "list_stored_procedures", "get_stored_procedure"));
   }
 
   @Test
   public void toolsCallAnswersForTheUserOfTheRequest() throws Exception {
-    when(client.getDatabases(".*")).thenReturn(List.of("default", "sales"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default", "sales"));
 
     HttpResponse<String> response = legacy("tools/call",
         Map.of("name", "list_databases", "arguments", Map.of()), "alice");
@@ -115,13 +117,13 @@ public class HttpTransportTest {
     JsonNode result = JSON.readTree(response.body()).get("result");
     assertThat(result.get("isError").asBoolean(), is(false));
     assertThat(result.get("content").get(0).get("text").asText(),
-        is("{\"databases\":[\"default\",\"sales\"],\"truncated\":false}"));
+        is("{\"catalog\":\"hive\",\"databases\":[\"default\",\"sales\"],\"truncated\":false}"));
     assertThat(users, is(List.of("alice")));
   }
 
   @Test
   public void toolsCallRunsWithoutAUser() throws Exception {
-    when(client.getDatabases(".*")).thenReturn(List.of("default"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default"));
 
     HttpResponse<String> response = legacy("tools/call",
         Map.of("name", "list_databases", "arguments", Map.of()), null);
@@ -167,12 +169,14 @@ public class HttpTransportTest {
 
     assertThat(response.statusCode(), is(200));
     assertThat(toolNames(JSON.readTree(response.body()).get("result")), containsInAnyOrder(
-        "list_databases", "list_tables", "describe_table", "list_partitions", "get_table_statistics"));
+        "list_databases", "list_catalogs", "list_tables", "describe_table", "describe_tables", "search_columns",
+        "list_partitions", "get_partition_statistics", "get_table_statistics",
+        "describe_database", "list_functions", "list_stored_procedures", "get_stored_procedure"));
   }
 
   @Test
   public void theStatelessToolsCallAnswersForTheUserOfTheRequest() throws Exception {
-    when(client.getDatabases(".*")).thenReturn(List.of("default", "sales"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default", "sales"));
 
     HttpResponse<String> response = modern(McpSchema.METHOD_TOOLS_CALL, "list_databases",
         Map.of("name", "list_databases", "arguments", Map.of()), "bob");
@@ -180,7 +184,7 @@ public class HttpTransportTest {
     JsonNode result = JSON.readTree(response.body()).get("result");
     assertThat(result.get("isError").asBoolean(), is(false));
     assertThat(result.get("content").get(0).get("text").asText(),
-        is("{\"databases\":[\"default\",\"sales\"],\"truncated\":false}"));
+        is("{\"catalog\":\"hive\",\"databases\":[\"default\",\"sales\"],\"truncated\":false}"));
     assertThat(users, is(List.of("bob")));
   }
 
@@ -276,7 +280,7 @@ public class HttpTransportTest {
     HttpResponse<String> response = tls.send(toolsList(), HttpResponse.BodyHandlers.ofString());
 
     assertThat(response.statusCode(), is(200));
-    assertThat(toolNames(JSON.readTree(response.body()).get("result")), hasSize(5));
+    assertThat(toolNames(JSON.readTree(response.body()).get("result")), hasSize(13));
   }
 
   @Test

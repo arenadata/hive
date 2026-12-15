@@ -119,7 +119,8 @@ public final class McpServerMain {
   private static void serve(Configuration conf, HttpSettings listener, HttpSecurity security,
       PrintStream protocol) throws Exception {
     try (ImpersonatingMetastoreAccess access = ImpersonatingMetastoreAccess.create(conf)) {
-      MetadataMcpServer server = new MetadataMcpServer(version(), access);
+      MetadataMcpServer server =
+          new MetadataMcpServer(version(), access, MetastoreDefaults.of(conf));
       if (listener == null) {
         new StdioTransport(server, System.in, protocol).run();
       } else {

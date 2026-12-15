@@ -19,21 +19,161 @@ limitations under the License.
 ## Hive Metastore MCP server
 
 A read-only [Model Context Protocol](https://modelcontextprotocol.io) server over the metadata
-of a Hive Metastore: databases, tables, partitions and column statistics. An MCP client can look
-at the schema before it writes HiveQL for it.
+of a Hive Metastore: catalogs, databases, tables with their constraints, partitions and column
+statistics, and the functions and the stored procedures. An MCP client can look at the schema
+before it writes HiveQL for it.
 
 ### Tools
 
+Every tool takes `catalog`, the catalog of the Metastore that holds the metadata. Without it the
+default catalog of the server is read, `hive` unless its `metastore.catalog.default` says
+otherwise; `list_catalogs` names the catalogs and marks the default one. A catalog is passed to the
+Metastore in lower case, as the Metastore keeps its name. A catalog, a database, a table or a
+stored procedure is named the way the Metastore keeps names by default: 1 to 128 letters, digits
+and underscores. Every answer that names a database starts with its `catalog`.
+
 | Tool | Arguments | Answer |
 | --- | --- | --- |
-| `list_databases` | `pattern` (regular expression, default `.*`) | database names |
-| `list_tables` | `database`, `pattern`, `table_types` | table names and types |
-| `describe_table` | `database`, `table` | columns, partition columns, bucketing, properties, view text |
-| `list_partitions` | `database`, `table`, `limit` (default 1000, at most 10000) | partition names |
-| `get_table_statistics` | `database`, `table` | row count and column statistics |
+| `list_catalogs` | | the catalogs with their locations |
+| `list_databases` | `catalog`, `pattern` | database names |
+| `describe_database` | `catalog`, `database` | description, location, owner, type, connector of a remote database, properties |
+| `list_tables` | `catalog`, `database`, `pattern`, `table_types` | table names and types |
+| `describe_table` | `catalog`, `database`, `table` | columns, partition columns, bucketing, properties, view text, constraints |
+| `describe_tables` | `catalog`, `database`, `tables` (at most 20) | the same columns and partition columns of several tables at once |
+| `search_columns` | `catalog`, `database`, `column`, `pattern`, `table_types`, `after` | the columns whose names match, with their tables |
+| `list_partitions` | `catalog`, `database`, `table`, `filter`, `limit` | partition names |
+| `get_partition_statistics` | `catalog`, `database`, `table`, `partitions` or `filter`, `columns`, `limit` | the statistics of partitions |
+| `get_table_statistics` | `catalog`, `database`, `table` | row count and column statistics |
+| `list_functions` | `catalog`, `database`, `pattern` | functions with their class, owner and resources |
+| `list_stored_procedures` | `catalog`, `database`, `pattern` | stored procedures with their owner, dialect and kind |
+| `get_stored_procedure` | `catalog`, `database`, `name` | the source of one stored procedure |
 
-The tools only read; nothing in the Metastore changes. Long answers are cut and marked
+The tools only read; nothing in the Metastore changes. A catalog, a database or a table that does
+not exist is an error: `list_databases`, `list_tables`, `search_columns`, `list_functions`,
+`list_stored_procedures` and `describe_database` say it in their own words, the other tools with
+the words of the Metastore, except `get_stored_procedure`, which says only that the procedure was
+not found, whatever is missing. The Metastore lists a database or a catalog that does not exist
+like an empty one, so these list tools ask for it before they answer with nothing. `list_functions`
+and `list_stored_procedures` do not when their walk ran out of time: the answer then says so with
 `truncated`.
+
+The `constraints` of `describe_table` are there only when the table has any: primary and unique
+keys, the columns that are not null, the foreign keys with the tables they reference, the check
+expressions and the default values of columns. The answer costs a second call, which the Metastore
+answers with six small queries.
+
+`describe_tables` keeps the tables in the order they were named, lists the ones that do not exist
+as `missing` and the ones that did not fit in the answer as `not_described`, and carries the text
+of a view as `view_text`.
+
+`describe_database` keeps the properties of a database as `describe_table` keeps the ones of a
+table: the well known ones with their values, the other ones by their keys only, since a remote
+database can keep the options of its connector among them.
+
+`list_functions` and `list_stored_procedures` read one database, or the whole catalog without
+`database`. HPL/SQL keeps its functions and its procedures in the Metastore as stored procedures,
+with names in upper case, and Impala keeps its T-SQL and LPSQL procedures there too, with names in
+lower case. So `dialect` of a stored procedure names the engine its source is written for, `tsql`,
+`lpsql`, `hplsql` or `unknown`, and `kind` is `procedure`, `function` or `unknown`.
+`get_stored_procedure` finds one whatever the case of its name is.
+
+`search_columns` matches the regular expression against any part of a column name, without regard
+to case, in the tables of a database in the order of their names. The answer says how many tables
+it looked through as `scanned_tables`. A table never spans two answers, unless it alone has more
+matching columns than one answer carries. Partition columns are searched too and marked as
+`partition_column`. When the search stopped before the last table, `truncated` is set and
+`last_table` names the last table of the answer: `after` starts a search past that table. A first
+table that cannot be looked through within the 20 seconds makes the search an error that names it,
+so that the next call can start past it; when fetching the tables alone takes the 20 seconds, the
+error says so instead. The time is looked at between the calls to the Metastore, so one call that
+takes long, as under a heavy load, stretches a search past the 20 seconds.
+
+`pattern` is a regular expression matched against the whole name, without regard to case, for
+example `fact_.*` or `dim_.*|stg_.*`; a lone `*` names everything. It is matched in the server and
+never sent to the Metastore, which reads a pattern in its own way: as `LIKE` on some databases and
+as a regular expression without any limit under CachedStore. It takes the same checks as the
+expression of `search_columns`.
+
+A `filter` is a condition on the partition columns in the syntax of the Metastore: comparisons
+with quoted strings or numbers, `(column) IN (...)`, `BETWEEN ... AND ...`, `LIKE` with `%` and
+`_`, joined by `AND` and `OR` and grouped in parentheses, for example
+`dt>='2024-05-01' AND dt<'2024-06-01' AND (country) IN ('RU', 'KZ')`. Without a filter the
+partitions are taken from the first. The partitions of
+`get_partition_statistics` are named, or selected by a filter, or taken from the first; the answer
+carries the row count, the size of the data and the number of files of every partition, and the
+column statistics of the columns named in `columns` when it is given.
+
+#### Limits
+
+Every tool bounds what one call asks of the Metastore and what one answer carries. An answer that
+carries less than there is says so with `truncated`.
+
+| Tool | Limit |
+| --- | --- |
+| `list_catalogs` | 100 catalogs |
+| `list_databases` | 10,000 names |
+| `list_tables` | 5,000 tables |
+| `describe_tables` | 20 tables with 2,000 columns together, forty characters of the text of a view counting as one; the tables that do not fit are named in `not_described` |
+| `search_columns` | 1,000 tables within 20 seconds and 2,000 columns in the answer; the expression is at most 256 characters long, has no control character in it, has no part that can match no characters in more than one way, repeats nothing that can match no character 2 or more times, and turns on no `COMMENTS` flag |
+| `list_partitions` | `limit`, 1,000 by default: 10,000 names without a filter and 1,000 with one |
+| `get_partition_statistics` | `limit`, 100 by default and 1,000 at most; with `columns`, 1,000 values of column statistics in one call: a call that names partitions and columns and asks for more is refused, and with a filter, or without partitions, `limit` comes down to as many partitions as fit |
+| `list_functions` | 500 functions; with `pattern` matched within 20 seconds, and of a whole catalog read database by database within them |
+| `list_stored_procedures` | 200 stored procedures; read within 20 seconds, of a whole catalog database by database within them |
+| `get_stored_procedure` | 64,000 characters of the source; `source_truncated` says whether it was cut |
+
+`pattern` is at most 1,000 characters long, `filter` at most 2,000 with at most 50 parentheses
+nested in one another. `limit` applies to the partitions taken from the first or selected by a
+filter; of the partitions that are named at most 1,000 can be given, and they are all returned,
+within the limit of the values of `get_partition_statistics`.
+
+#### What a call costs the Metastore
+
+`search_columns` and `describe_tables` read whole tables, because the Metastore has no call for
+columns alone: a search through a thousand wide tables takes it seconds, which is why a search
+reads the first 5 tables first, sizes the next batches by their pace, looks at the clock before
+every column name, stops within 20 seconds and goes on from `last_table`. A table that cannot fit
+in the answer by its width alone ends the page without being read. `describe_table` reads the
+constraints of the table with a second call.
+
+The list tools match `pattern` in the server, against every name the Metastore listed, and look at
+the clock before every name: the costliest expression the checks allow takes tens of milliseconds
+for one long name. So a call with `pattern` costs the Metastore what the same call without one
+does. `list_functions` reads the whole catalog `hive` in one call, which brings every function
+of it; of a database, and of another catalog, every database is asked with one call of its own.
+`list_stored_procedures` asks first whether the catalog has a single stored procedure, then for
+the names database by database, because the Metastore lists a whole catalog without the database
+of each name, and reads every procedure that fits in the answer with a call of its own. Neither
+walks a catalog for more than 20 seconds: what was left out is said with `truncated`. A `pattern`
+is matched within 20 seconds when one database is named too; when the listing call has used them
+up, the answer is empty with `truncated`. A pattern that cannot be matched against the first
+database in time, with the time the call had left, is an error that says so.
+
+`search_columns` asks for the names of the tables alone when `table_types` is not given, which the
+Metastore answers with one plain query; with `table_types` it has no such call and reads a comment
+for every table as well.
+
+With a filter `list_partitions`, and always `get_partition_statistics`, read whole partitions: the
+Metastore has no call for the names alone, and `limit + 1` partitions are read to tell whether
+there are more. They come without their column lists, which repeat the columns of the table in
+every partition: the server sets `hive.metastore.client.skip.columns.for.partitions` for its
+clients. Without a filter `list_partitions` asks for the table when the Metastore answers with
+no partition, since it does that for a table or a database that does not exist as well.
+
+The Metastore has a limit of its own for the partitions one request lists,
+`hive.metastore.limit.partition.request`. A call waits for the Metastore up to
+`hive.metastore.client.socket.timeout`, which the server sets to 30 seconds where the
+configuration leaves it out.
+
+#### What else to know
+
+* The column statistics are the ones Hive collected: the Metastore keeps them by engine, and the
+  tools ask for `hive`.
+* `list_partitions` with a filter and `get_partition_statistics` build the names of partitions
+  themselves, the way the Metastore does it: `hive.exec.default.partition.name` and
+  `metastore.catalog.default` of the server have to be those of the Metastore.
+* `describe_tables` and `search_columns` read tables with a call that fires no pre-read event in
+  the Metastore. A Metastore that authorizes reads with pre-event listeners, as SQL standard
+  authorization does, does not see these two tools the way it sees `describe_table`.
 
 ### Running
 
@@ -94,9 +234,9 @@ transport of 2024-11-05 is not served. The listener binds to the local host unti
 and so does a blank value such as `--host ""`: in a configuration file write a space, since
 Hadoop ignores a property with an empty `value` element.
 
-A call waits for the Metastore up to `hive.metastore.client.socket.timeout`, 10 minutes by
-default, while the listener closes a connection that stays idle for 5 minutes. Lower the timeout
-when the clients of the server give up sooner. Each attempt of a call for a delegation
+A call waits for the Metastore up to `hive.metastore.client.socket.timeout`, 30 seconds unless the
+configuration sets it, while the listener closes a connection that stays idle for 5 minutes. Lower
+or raise the timeout where the clients of the server give up at another time. Each attempt of a call for a delegation
 token waits for the Metastore for 30 seconds at most; a lost connection costs one more attempt.
 
 A request that carries an `Origin` header gets `403` by default, as the MCP specification asks,

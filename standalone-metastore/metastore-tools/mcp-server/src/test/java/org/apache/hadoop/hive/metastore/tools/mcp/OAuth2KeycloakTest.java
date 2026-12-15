@@ -76,7 +76,7 @@ public class OAuth2KeycloakTest {
   private static final String OTHER_CLIENT_SECRET = "other-client-secret";
   private static final String SCOPE = "mcp";
   private static final String METADATA_PATH = "/.well-known/oauth-protected-resource/mcp";
-  private static final String LIST_DATABASES = "{\"databases\":[\"default\"],\"truncated\":false}";
+  private static final String LIST_DATABASES = "{\"catalog\":\"hive\",\"databases\":[\"default\"],\"truncated\":false}";
 
   private final IMetaStoreClient client = Mockito.mock(IMetaStoreClient.class);
   private final List<String> users = new ArrayList<>();
@@ -153,7 +153,7 @@ public class OAuth2KeycloakTest {
   @Test
   public void aTokenOpensTheEndpointForTheUserOfTheToken() throws Exception {
     startTransport("jwt");
-    when(client.getDatabases(".*")).thenReturn(List.of("default"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default"));
 
     HttpResponse<String> response = call("list_databases", token(CLIENT_ID, CLIENT_SECRET, SCOPE), false);
 
@@ -165,7 +165,7 @@ public class OAuth2KeycloakTest {
   @Test
   public void aStatelessRequestWithATokenIsAnswered() throws Exception {
     startTransport("jwt");
-    when(client.getDatabases(".*")).thenReturn(List.of("default"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default"));
 
     HttpResponse<String> response = call("list_databases", token(CLIENT_ID, CLIENT_SECRET, SCOPE), true);
 
@@ -209,7 +209,7 @@ public class OAuth2KeycloakTest {
   @Test
   public void introspectionValidatesTheTokenAsWell() throws Exception {
     startTransport("introspection");
-    when(client.getDatabases(".*")).thenReturn(List.of("default"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default"));
 
     HttpResponse<String> response = call("list_databases", token(CLIENT_ID, CLIENT_SECRET, SCOPE), false);
 
@@ -222,7 +222,7 @@ public class OAuth2KeycloakTest {
   public void theServerStartsForAMetastoreWithSASL() throws Exception {
     // Its users are served with delegation tokens, which need a Metastore with Kerberos that no test has here
     startTransport("jwt", ConfVars.USE_THRIFT_SASL.getVarname(), "true");
-    when(client.getDatabases(".*")).thenReturn(List.of("default"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default"));
 
     HttpResponse<String> response = call("list_databases", token(CLIENT_ID, CLIENT_SECRET, SCOPE), false);
 

@@ -30,6 +30,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /**
@@ -120,6 +121,14 @@ public record ServerSettings(Transport transport, String host, Integer port, Lis
     }
     if (port != null) {
       conf.set(ConfVars.MCP_HTTP_PORT.getVarname(), port.toString());
+    }
+    // The tools read no storage of a partition, and the columns of every partition repeat the ones of the table
+    MetastoreConf.setBoolVar(conf, ConfVars.METASTORE_CLIENT_FIELD_SCHEMA_FOR_PARTITIONS, true);
+    // A search for columns stops within its budget between two calls of the Metastore: a call that hangs
+    // must not hold the thread for the ten minutes the client waits by default
+    if (conf.get(ConfVars.CLIENT_SOCKET_TIMEOUT.getVarname()) == null
+        && conf.get(ConfVars.CLIENT_SOCKET_TIMEOUT.getHiveName()) == null) {
+      MetastoreConf.setTimeVar(conf, ConfVars.CLIENT_SOCKET_TIMEOUT, 30, TimeUnit.SECONDS);
     }
     return conf;
   }

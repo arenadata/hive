@@ -88,7 +88,7 @@ public class McpServerMainTest {
       awaitPort(port);
       HttpResponse<String> response = post(port, "tools/list", Map.of());
       assertThat(response.statusCode(), is(200));
-      assertThat(JSON.readTree(response.body()).get("result").get("tools").size(), is(5));
+      assertThat(JSON.readTree(response.body()).get("result").get("tools").size(), is(13));
 
       exit.cancel(true);
       runner.shutdown();
@@ -150,7 +150,7 @@ public class McpServerMainTest {
     List<String> lines = protocol.toString(StandardCharsets.UTF_8).lines().toList();
 
     assertThat(lines.size(), is(1));
-    assertThat(JSON.readTree(lines.get(0)).get("result").get("tools").size(), is(5));
+    assertThat(JSON.readTree(lines.get(0)).get("result").get("tools").size(), is(13));
   }
 
   @Test

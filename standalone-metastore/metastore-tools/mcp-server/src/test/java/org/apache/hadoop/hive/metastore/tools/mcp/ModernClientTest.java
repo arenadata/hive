@@ -50,7 +50,8 @@ import static org.mockito.Mockito.when;
  * Runs the client of the stateless protocol versions against the server over both transports.
  */
 public class ModernClientTest {
-  private static final String DATABASES = "{\"databases\":[\"default\",\"sales\"],\"truncated\":false}";
+  private static final String DATABASES =
+      "{\"catalog\":\"hive\",\"databases\":[\"default\",\"sales\"],\"truncated\":false}";
 
   private final IMetaStoreClient client = Mockito.mock(IMetaStoreClient.class);
   private final List<String> users = new ArrayList<>();
@@ -58,7 +59,7 @@ public class ModernClientTest {
 
   @Test
   public void discoversListsAndCallsToolsOverHttp() throws Exception {
-    when(client.getDatabases(".*")).thenReturn(List.of("default", "sales"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default", "sales"));
     try (HttpTransport transport = HttpTransport.start(
         TestServer.loopback(0, null), mcp, TestServer.USER_SECURITY)) {
       HttpClientMcpTransport http = HttpClientMcpTransport.builder(transport.uri())
@@ -79,7 +80,7 @@ public class ModernClientTest {
 
   @Test
   public void discoversListsAndCallsToolsOverStdio() throws Exception {
-    when(client.getDatabases(".*")).thenReturn(List.of("default", "sales"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default", "sales"));
     PipedInputStream serverInput = new PipedInputStream();
     PipedOutputStream clientOutput = new PipedOutputStream(serverInput);
     PipedInputStream clientInput = new PipedInputStream();
@@ -105,8 +106,10 @@ public class ModernClientTest {
 
   private static void assertToolsWork(McpSyncClient mcpClient) {
     assertThat(mcpClient.listTools().list().tools().stream().map(McpSchema.Tool::name).toList(),
-        containsInAnyOrder("list_databases", "list_tables", "describe_table", "list_partitions",
-            "get_table_statistics"));
+        containsInAnyOrder("list_databases", "list_catalogs", "list_tables", "describe_table",
+            "describe_tables",
+            "search_columns", "list_partitions", "get_partition_statistics", "get_table_statistics",
+            "describe_database", "list_functions", "list_stored_procedures", "get_stored_procedure"));
 
     McpSchema.CallToolResult result = mcpClient.tool("list_databases").arguments(Map.of()).call();
 

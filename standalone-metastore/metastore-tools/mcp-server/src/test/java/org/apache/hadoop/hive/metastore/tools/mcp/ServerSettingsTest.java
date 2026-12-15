@@ -19,6 +19,7 @@
 package org.apache.hadoop.hive.metastore.tools.mcp;
 
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.hive.metastore.conf.MetastoreConf;
 import org.apache.hadoop.hive.metastore.conf.MetastoreConf.ConfVars;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,6 +30,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
@@ -87,6 +89,32 @@ public class ServerSettingsTest {
 
     assertThat(HttpSettings.from(configuration),
         is(new HttpSettings("0.0.0.0", 15002, 8, 16, Duration.ofMinutes(1), null)));
+  }
+
+  @Test
+  public void theClientTakesNoColumnSchemaOfPartitions(@TempDir Path conf) throws Exception {
+    Configuration configuration = ServerSettings.parse(new String[] {"--conf", write(conf,
+        ConfVars.METASTORE_CLIENT_FIELD_SCHEMA_FOR_PARTITIONS.getHiveName(), "false")}).configure();
+
+    assertThat(MetastoreConf.getBoolVar(configuration, ConfVars.METASTORE_CLIENT_FIELD_SCHEMA_FOR_PARTITIONS),
+        is(true));
+  }
+
+  @Test
+  public void theClientWaitsHalfAMinuteForTheMetastore() {
+    // A search for columns stops within its budget between two calls of the Metastore: a call that
+    // hangs must not hold the thread for the ten minutes the client waits by default
+    Configuration configuration = ServerSettings.parse(new String[0]).configure();
+
+    assertThat(MetastoreConf.getTimeVar(configuration, ConfVars.CLIENT_SOCKET_TIMEOUT, TimeUnit.SECONDS), is(30L));
+  }
+
+  @Test
+  public void theTimeoutOfTheMetastoreClientCanBeSet(@TempDir Path conf) throws Exception {
+    Configuration configuration = ServerSettings.parse(new String[] {"--conf", write(conf,
+        ConfVars.CLIENT_SOCKET_TIMEOUT.getHiveName(), "90s")}).configure();
+
+    assertThat(MetastoreConf.getTimeVar(configuration, ConfVars.CLIENT_SOCKET_TIMEOUT, TimeUnit.SECONDS), is(90L));
   }
 
   @Test

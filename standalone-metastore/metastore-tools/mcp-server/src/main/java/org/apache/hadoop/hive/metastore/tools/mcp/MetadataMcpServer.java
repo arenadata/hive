@@ -44,8 +44,11 @@ public final class MetadataMcpServer {
   static final String PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
 
   private static final String NAME = "hive-metastore";
-  private static final String INSTRUCTIONS = "Read-only access to the metadata of a Hive Metastore: databases, "
-      + "tables, columns, partitions and statistics. Describe a table before writing HiveQL for it.";
+  private static final String INSTRUCTIONS = "Read-only access to the metadata of a Hive Metastore: catalogs, "
+      + "databases, tables with their columns and constraints, partitions and statistics. Every tool takes the "
+      + "catalog of the Metastore to read, the default one without it; list_catalogs names the catalogs. "
+      + "Describe a table before writing HiveQL for it; describe_tables describes several tables at once, and "
+      + "search_columns finds the tables a column belongs to.";
 
   private final McpJsonMapper jsonMapper = new JacksonMcpJsonMapper(new ObjectMapper());
   private final McpServer modern;
@@ -56,9 +59,10 @@ public final class MetadataMcpServer {
    *
    * @param version the version reported to the clients
    * @param access the Metastore access the tools run through
+   * @param defaults what the tools need to know about the Metastore and cannot learn from its client
    */
-  public MetadataMcpServer(String version, MetastoreAccess access) {
-    MetadataTools tools = new MetadataTools(jsonMapper, access);
+  public MetadataMcpServer(String version, MetastoreAccess access, MetastoreDefaults defaults) {
+    MetadataTools tools = new MetadataTools(jsonMapper, access, defaults);
     modern = McpServer.builder()
         .serverInfo(McpSchema.Implementation.builder(NAME, version).title("Hive Metastore").build())
         .instructions(INSTRUCTIONS)

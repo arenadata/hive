@@ -62,7 +62,7 @@ public class ClassicClientTest {
 
   @Test
   public void initializesListsAndCallsTools() throws Exception {
-    when(client.getDatabases(".*")).thenReturn(List.of("default", "sales"));
+    when(client.getDatabases("hive", ".*")).thenReturn(List.of("default", "sales"));
     try (McpSyncClient mcpClient = connect("alice")) {
       McpSchema.InitializeResult initialized = mcpClient.initialize();
 
@@ -71,14 +71,16 @@ public class ClassicClientTest {
       assertThat(mcpClient.getServerCapabilities().tools(),
           is(McpSchema.ServerCapabilities.ToolCapabilities.builder().listChanged(false).build()));
       assertThat(mcpClient.listTools().tools().stream().map(McpSchema.Tool::name).toList(), containsInAnyOrder(
-          "list_databases", "list_tables", "describe_table", "list_partitions", "get_table_statistics"));
+          "list_databases", "list_catalogs", "list_tables", "describe_table", "describe_tables", "search_columns",
+          "list_partitions", "get_partition_statistics", "get_table_statistics",
+          "describe_database", "list_functions", "list_stored_procedures", "get_stored_procedure"));
 
       McpSchema.CallToolResult result = mcpClient
           .callTool(new McpSchema.CallToolRequest("list_databases", Map.of()));
 
       assertThat(result.isError(), is(false));
       assertThat(((McpSchema.TextContent) result.content().get(0)).text(),
-          is("{\"databases\":[\"default\",\"sales\"],\"truncated\":false}"));
+          is("{\"catalog\":\"hive\",\"databases\":[\"default\",\"sales\"],\"truncated\":false}"));
       assertThat(users, is(List.of("alice")));
     }
   }
