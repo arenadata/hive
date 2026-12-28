@@ -18,13 +18,6 @@
  */
 package org.apache.hive.hcatalog.templeton;
 
-import org.apache.commons.httpclient.HttpClient;
-import org.apache.commons.httpclient.HttpMethod;
-import org.apache.commons.httpclient.NameValuePair;
-import org.apache.commons.httpclient.methods.DeleteMethod;
-import org.apache.commons.httpclient.methods.GetMethod;
-import org.apache.commons.httpclient.methods.PutMethod;
-import org.apache.commons.httpclient.methods.StringRequestEntity;
 import org.apache.hadoop.hive.metastore.MetaStoreTestUtils;
 import org.apache.hadoop.hive.ql.ErrorMsg;
 import org.junit.AfterClass;
@@ -40,6 +33,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.eclipse.jetty.http.HttpStatus;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -70,7 +69,7 @@ public class TestWebHCatE2e {
   private static final String username= "johndoe";
   private static final String ERROR_CODE = "errorCode";
   private static Main templetonServer;
-  private static final String charSet = "UTF-8";
+  private static final HttpClient CLIENT = HttpClient.newHttpClient();
 
   @BeforeClass
   public static void startHebHcatInMem() throws Exception {
@@ -183,8 +182,7 @@ public class TestWebHCatE2e {
   @Test
   public void dropTableNoSuchDbIfExists() throws IOException {
     MethodCallRetVal p = doHttpCall(templetonBaseUrl + "/ddl/database/no_such_db/table/t1",
-      HTTP_METHOD_TYPE.DELETE, null, new NameValuePair[]
-      {new NameValuePair("ifExists", "true")});
+      HTTP_METHOD_TYPE.DELETE, null, Map.of("ifExists", "true"));
     Assert.assertEquals(p.getAssertMsg(), HttpStatus.NOT_FOUND_404, p.httpStatusCode);
     Assert.assertEquals(p.getAssertMsg(), ErrorMsg.DATABASE_NOT_EXISTS.getErrorCode(), getErrorCode(p.responseBody));
   }
@@ -196,8 +194,7 @@ public class TestWebHCatE2e {
   @Test
   public void dropTableIfExists() throws IOException {
     MethodCallRetVal p = doHttpCall(templetonBaseUrl + "/ddl/database/default/table/no_such_table",
-      HTTP_METHOD_TYPE.DELETE, null, new NameValuePair[]
-      {new NameValuePair("ifExists", "true")});
+      HTTP_METHOD_TYPE.DELETE, null, Map.of("ifExists", "true"));
     Assert.assertEquals(p.getAssertMsg(), HttpStatus.OK_200, p.httpStatusCode);
   }
 
@@ -322,58 +319,40 @@ public class TestWebHCatE2e {
     return doHttpCall(uri, type, null, null);
   }
 
-  /**
-   * Does a basic HTTP GET and returns Http Status code + response body
-   * Will add the dummy user query string
-   */
-  private static MethodCallRetVal doHttpCall(String uri, HTTP_METHOD_TYPE type, Map<String, Object> data, NameValuePair[] params) throws IOException {
-    HttpClient client = new HttpClient();
-    HttpMethod method;
+  private static MethodCallRetVal doHttpCall(String uri, HTTP_METHOD_TYPE type,
+      Map<String, Object> data, Map<String, String> params) throws IOException {
+    StringBuilder url = new StringBuilder(uri).append("?user.name=")
+        .append(URLEncoder.encode(username, StandardCharsets.UTF_8));
+    if (params != null) {
+      params.forEach((key, value) -> url.append('&')
+          .append(URLEncoder.encode(key, StandardCharsets.UTF_8)).append('=')
+          .append(URLEncoder.encode(value, StandardCharsets.UTF_8)));
+    }
+    HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url.toString()));
     switch (type) {
     case GET:
-      method = new GetMethod(uri);
+      request.GET();
       break;
     case DELETE:
-      method = new DeleteMethod(uri);
+      request.DELETE();
       break;
     case PUT:
-      method = new PutMethod(uri);
-      if(data == null) {
-        break;
+      if (data == null) {
+        request.PUT(HttpRequest.BodyPublishers.noBody());
+      } else {
+        request.header("Content-Type", "application/json; charset=UTF-8")
+            .PUT(HttpRequest.BodyPublishers.ofString(JsonBuilder.mapToJson(data)));
       }
-      String msgBody = JsonBuilder.mapToJson(data);
-      LOG.info("Msg Body: " + msgBody);
-      StringRequestEntity sre = new StringRequestEntity(msgBody, "application/json", charSet);
-      ((PutMethod)method).setRequestEntity(sre);
       break;
     default:
       throw new IllegalArgumentException("Unsupported method type: " + type);
     }
-    if(params == null) {
-      method.setQueryString(new NameValuePair[] {new NameValuePair("user.name", username)});
-    }
-    else {
-      NameValuePair[] newParams = new NameValuePair[params.length + 1];
-      System.arraycopy(params, 0, newParams, 1, params.length);
-      newParams[0] = new NameValuePair("user.name", username);
-      method.setQueryString(newParams);
-    }
-    String actualUri = "no URI";
     try {
-      actualUri = method.getURI().toString();//should this be escaped string?
-      LOG.debug(type + ": " + method.getURI().getEscapedURI());
-      int httpStatus = client.executeMethod(method);
-      LOG.debug("Http Status Code=" + httpStatus);
-      String resp = method.getResponseBodyAsString();
-      LOG.debug("response: " + resp);
-      return new MethodCallRetVal(httpStatus, resp, actualUri, method.getName());
+      HttpResponse<String> response = CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofString());
+      return new MethodCallRetVal(response.statusCode(), response.body(), url.toString(), type.name());
+    } catch (InterruptedException ex) {
+      Thread.currentThread().interrupt();
+      throw new IOException("WebHCat request interrupted", ex);
     }
-    catch (IOException ex) {
-      LOG.error("doHttpCall() failed", ex);
-    }
-    finally {
-      method.releaseConnection();
-    }
-    return new MethodCallRetVal(-1, "Http " + type + " failed; see log file for details", actualUri, method.getName());
   }
 }
