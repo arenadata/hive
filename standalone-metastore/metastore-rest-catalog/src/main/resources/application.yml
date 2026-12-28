@@ -23,6 +23,9 @@
 server:
   port: ${metastore.catalog.servlet.port:8080}
   shutdown: graceful
+  servlet:
+    session:
+      persistent: false
   ssl:
     enabled: true
     key-store: classpath:keystore.p12
@@ -30,11 +33,16 @@ server:
     key-store-type: PKCS12
     key-alias: iceberg
 spring:
+  web:
+    resources:
+      add-mappings: false
   lifecycle:
     timeout-per-shutdown-phase: 30s
 
 # Actuator endpoints for Kubernetes
 management:
+  cloudfoundry:
+    enabled: false
   endpoints:
     web:
       exposure:

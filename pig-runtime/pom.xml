@@ -1,0 +1,238 @@
+<?xml version="1.0"?>
+<!--
+  Licensed to the Apache Software Foundation (ASF) under one
+  or more contributor license agreements.  See the NOTICE file
+  distributed with this work for additional information
+  regarding copyright ownership.  The ASF licenses this file
+  to you under the Apache License, Version 2.0 (the
+  "License"); you may not use this file except in compliance
+  with the License.  You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing,
+  software distributed under the License is distributed on an
+  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+  KIND, either express or implied.  See the License for the
+  specific language governing permissions and limitations
+  under the License.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.apache.hive</groupId>
+    <artifactId>hive</artifactId>
+    <version>4.3.0.4-4.6.0-0-SNAPSHOT</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+  <artifactId>hive-pig-runtime</artifactId>
+  <name>Hive HCatalog Pig runtime</name>
+  <description>Pig H2 with Jackson 2 and Hive's Avro API</description>
+  <properties>
+    <hive.path.to.root>..</hive.path.to.root>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-annotations</artifactId>
+      <version>${jackson.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-core</artifactId>
+      <version>${jackson.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>${jackson.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.avro</groupId>
+      <artifactId>avro</artifactId>
+      <version>${avro.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.avro</groupId>
+      <artifactId>avro-mapred</artifactId>
+      <version>${avro.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.hadoop</groupId>
+      <artifactId>hadoop-common</artifactId>
+      <version>${hadoop.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.hadoop</groupId>
+      <artifactId>hadoop-mapreduce-client-core</artifactId>
+      <version>${hadoop.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.google.guava</groupId>
+      <artifactId>guava</artifactId>
+      <version>${guava.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>joda-time</groupId>
+      <artifactId>joda-time</artifactId>
+      <version>${joda.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>jcl-over-slf4j</artifactId>
+      <version>${slf4j.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.antlr</groupId>
+      <artifactId>antlr-runtime</artifactId>
+      <version>${antlr.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.antlr</groupId>
+      <artifactId>ST4</artifactId>
+      <version>4.0.8</version>
+    </dependency>
+    <dependency>
+      <groupId>oro</groupId>
+      <artifactId>oro</artifactId>
+      <version>2.0.8</version>
+    </dependency>
+    <dependency>
+      <groupId>dk.brics.automaton</groupId>
+      <artifactId>automaton</artifactId>
+      <version>1.11-8</version>
+    </dependency>
+    <dependency>
+      <groupId>jline</groupId>
+      <artifactId>jline</artifactId>
+      <version>1.0</version>
+    </dependency>
+    <dependency>
+      <groupId>junit</groupId>
+      <artifactId>junit</artifactId>
+      <version>${junit.version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <sourceDirectory>${project.build.directory}/generated-sources/pig</sourceDirectory>
+    <plugins>
+      <!-- Build inputs only. Never put the unmodified Pig JAR on the application classpath. -->
+      <plugin>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.6.1</version>
+        <executions>
+          <execution>
+            <id>pig-inputs</id>
+            <phase>initialize</phase>
+            <goals><goal>copy</goal></goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/inputs</outputDirectory>
+              <artifactItems>
+                <artifactItem>
+                  <groupId>org.apache.pig</groupId>
+                  <artifactId>pig</artifactId>
+                  <version>${pig.version}</version>
+                  <classifier>h2</classifier>
+                  <destFileName>pig-h2.jar</destFileName>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>org.apache.pig</groupId>
+                  <artifactId>pig</artifactId>
+                  <version>${pig.version}</version>
+                  <classifier>sources</classifier>
+                  <destFileName>pig-sources.jar</destFileName>
+                </artifactItem>
+              </artifactItems>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <version>3.1.0</version>
+        <executions>
+          <execution>
+            <id>adapt-pig</id>
+            <phase>generate-sources</phase>
+            <goals><goal>run</goal></goals>
+            <configuration>
+              <target>
+                <checksum file="${project.build.directory}/inputs/pig-h2.jar"
+                          algorithm="SHA-256" property="pig.h2.digest"/>
+                <fail message="Unexpected Pig h2 archive">
+                  <condition><not><equals arg1="${pig.h2.digest}"
+                      arg2="a54b59e95e571145646ca9597c6c39e6a188216d25aa2c82980c8588d00ad6c7"/></not></condition>
+                </fail>
+                <checksum file="${project.build.directory}/inputs/pig-sources.jar"
+                          algorithm="SHA-256" property="pig.sources.digest"/>
+                <fail message="Unexpected Pig sources archive">
+                  <condition><not><equals arg1="${pig.sources.digest}"
+                      arg2="05f39ab62dd271be2a0393833b1f206f5412aeadf1b93f007b1b310210c5cbf7"/></not></condition>
+                </fail>
+                <delete dir="${project.build.sourceDirectory}"/>
+                <delete dir="${project.build.outputDirectory}/org/apache/pig"/>
+                <unzip src="${project.build.directory}/inputs/pig-h2.jar" dest="${project.build.outputDirectory}">
+                  <patternset>
+                    <exclude name="META-INF/MANIFEST.MF"/>
+                    <exclude name="org/apache/pig/ResourceSchema*.class"/>
+                    <exclude name="org/apache/pig/backend/hadoop/executionengine/tez/util/SecurityHelper*.class"/>
+                    <exclude name="org/apache/pig/builtin/JsonLoader*.class"/>
+                    <exclude name="org/apache/pig/builtin/JsonMetadata*.class"/>
+                    <exclude name="org/apache/pig/builtin/JsonStorage*.class"/>
+                    <exclude name="org/apache/pig/impl/util/avro/AvroStorageSchemaConversionUtilities*.class"/>
+                    <exclude name="org/apache/pig/impl/util/avro/AvroTupleWrapper*.class"/>
+                    <exclude name="org/apache/pig/impl/util/avro/AvroArrayReader*.class"/>
+                  </patternset>
+                </unzip>
+                <!-- Recompile the Avro wrappers as well. Their old bytecode links Jackson 1. -->
+                <unzip src="${project.build.directory}/inputs/pig-sources.jar" dest="${project.build.sourceDirectory}">
+                  <patternset>
+                    <include name="org/apache/pig/ResourceSchema.java"/>
+                    <include name="org/apache/pig/backend/hadoop/executionengine/tez/util/SecurityHelper.java"/>
+                    <include name="org/apache/pig/builtin/JsonLoader.java"/>
+                    <include name="org/apache/pig/builtin/JsonMetadata.java"/>
+                    <include name="org/apache/pig/builtin/JsonStorage.java"/>
+                    <include name="org/apache/pig/impl/util/avro/AvroStorageSchemaConversionUtilities.java"/>
+                    <include name="org/apache/pig/impl/util/avro/AvroTupleWrapper.java"/>
+                    <include name="org/apache/pig/impl/util/avro/AvroArrayReader.java"/>
+                  </patternset>
+                </unzip>
+                <exec executable="patch" dir="${project.build.sourceDirectory}" failonerror="true">
+                  <arg line="--batch --forward --fuzz=0 -p2"/>
+                  <arg value="-i"/>
+                  <arg file="${project.basedir}/jackson2.patch"/>
+                </exec>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifest><mainClass>org.apache.pig.Main</mainClass></manifest>
+            <manifestEntries>
+              <Pig-Upstream>org.apache.pig:pig:jar:h2:${pig.version}</Pig-Upstream>
+              <Pig-Changes>Hive Jackson 2, Avro and SLF4J adaptation</Pig-Changes>
+            </manifestEntries>
+            <!-- Pig Main reads this named section, not the main JAR version. -->
+            <manifestSections>
+              <manifestSection>
+                <name>org/apache/pig</name>
+                <manifestEntries>
+                  <Implementation-Version>${pig.version}</Implementation-Version>
+                  <Svn-Revision>1747271 + Hive ${project.version}</Svn-Revision>
+                  <Build-TimeStamp>${maven.build.timestamp}</Build-TimeStamp>
+                </manifestEntries>
+              </manifestSection>
+            </manifestSections>
+          </archive>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

@@ -17,7 +17,7 @@
   <parent>
     <groupId>org.apache.hive</groupId>
     <artifactId>hive</artifactId>
-    <version>4.3.0.3-4.5.0-2</version>
+    <version>4.3.0.4-4.6.0-0-SNAPSHOT</version>
     <relativePath>../pom.xml</relativePath>
   </parent>
   <artifactId>hive-druid-handler</artifactId>
@@ -25,7 +25,6 @@
   <name>Hive Druid Handler</name>
   <properties>
     <hive.path.to.root>..</hive.path.to.root>
-    <druid.guava.version>16.0.1</druid.guava.version>
   </properties>
   <dependencies>
     <!-- dependencies are always listed in sorted order by groupId, artifactId -->
@@ -74,7 +73,7 @@
     <dependency>
       <groupId>com.google.guava</groupId>
       <artifactId>guava</artifactId>
-      <version>${druid.guava.version}</version>
+      <version>${guava.version}</version>
     </dependency>
     <dependency>
       <groupId>joda-time</groupId>
@@ -86,10 +85,18 @@
       <version>${netty3.version}</version>
     </dependency>
     <dependency>
+      <groupId>at.yawk.lz4</groupId>
+      <artifactId>lz4-java</artifactId>
+    </dependency>
+    <dependency>
       <groupId>org.apache.druid</groupId>
       <artifactId>druid-server</artifactId>
       <version>${druid.version}</version>
       <exclusions>
+        <exclusion>
+          <groupId>org.lz4</groupId>
+          <artifactId>lz4-java</artifactId>
+        </exclusion>
         <exclusion>
           <groupId>io.tesla.aether</groupId>
           <artifactId>tesla-aether</artifactId>
@@ -127,6 +134,10 @@
       <version>${druid.version}</version>
       <exclusions>
         <exclusion>
+          <groupId>org.lz4</groupId>
+          <artifactId>lz4-java</artifactId>
+        </exclusion>
+        <exclusion>
           <groupId>com.ibm.icu</groupId>
           <artifactId>icu4j</artifactId>
         </exclusion>
@@ -160,6 +171,10 @@
       <version>${druid.version}</version>
       <exclusions>
         <exclusion>
+          <groupId>org.lz4</groupId>
+          <artifactId>lz4-java</artifactId>
+        </exclusion>
+        <exclusion>
           <groupId>com.fasterxml.jackson.core</groupId>
           <artifactId>jackson-core</artifactId>
         </exclusion>
@@ -188,6 +203,10 @@
       <version>${druid.version}</version>
       <exclusions>
         <exclusion>
+          <groupId>org.lz4</groupId>
+          <artifactId>lz4-java</artifactId>
+        </exclusion>
+        <exclusion>
           <groupId>mysql</groupId>
           <artifactId>mysql-connector-java</artifactId>
         </exclusion>
@@ -199,12 +218,24 @@
       <artifactId>postgresql-metadata-storage</artifactId>
       <version>${druid.version}</version>
       <optional>true</optional>
+      <exclusions>
+        <exclusion>
+          <groupId>org.lz4</groupId>
+          <artifactId>lz4-java</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
       <groupId>org.apache.druid.extensions</groupId>
       <artifactId>druid-bloom-filter</artifactId>
       <version>${druid.version}</version>
       <optional>true</optional>
+      <exclusions>
+        <exclusion>
+          <groupId>org.lz4</groupId>
+          <artifactId>lz4-java</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
       <groupId>org.apache.hadoop</groupId>
@@ -296,6 +327,10 @@
       <version>${druid.version}</version>
       <scope>test</scope>
       <exclusions>
+        <exclusion>
+          <groupId>org.lz4</groupId>
+          <artifactId>lz4-java</artifactId>
+        </exclusion>
         <exclusion>
           <groupId>com.fasterxml.jackson.core</groupId>
           <artifactId>jackson-core</artifactId>
@@ -418,6 +453,48 @@
     <sourceDirectory>${basedir}/src/java</sourceDirectory>
     <testSourceDirectory>${basedir}/src/test</testSourceDirectory>
     <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <dependencies>
+          <dependency>
+            <groupId>org.ow2.asm</groupId>
+            <artifactId>asm-commons</artifactId>
+            <version>9.10.1</version>
+          </dependency>
+        </dependencies>
+        <executions>
+          <execution>
+            <id>adapt-druid-guava</id>
+            <phase>process-classes</phase>
+            <goals><goal>run</goal></goals>
+            <configuration>
+              <target>
+                <mkdir dir="${project.build.directory}/guava-adapter"/>
+                <javac srcdir="${basedir}/${hive.path.to.root}/druid-handler/src/guava-adapter"
+                       destdir="${project.build.directory}/guava-adapter"
+                       classpathref="maven.plugin.classpath" includeantruntime="false"/>
+                <path id="druid.jars">
+                  <restrict>
+                    <path refid="maven.compile.classpath"/>
+                    <name name="**/druid-*.jar"/>
+                  </restrict>
+                </path>
+                <java classname="DruidGuava" fork="true" maxmemory="256m" failonerror="true">
+                  <classpath>
+                    <pathelement location="${project.build.directory}/guava-adapter"/>
+                    <path refid="maven.plugin.classpath"/>
+                  </classpath>
+                  <arg value="${druid.version}"/>
+                  <arg value="${project.build.outputDirectory}"/>
+                  <arg pathref="druid.jars"/>
+                  <arg value="17"/>
+                </java>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-jar-plugin</artifactId>

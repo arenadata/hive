@@ -1,0 +1,250 @@
+--- a/src/org/apache/pig/ResourceSchema.java
++++ b/src/org/apache/pig/ResourceSchema.java
+@@ -23,8 +23,8 @@
+ import java.util.Arrays;
+ import java.util.List;
+ 
+-import org.apache.commons.logging.Log;
+-import org.apache.commons.logging.LogFactory;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
+ 
+ import org.apache.pig.classification.InterfaceAudience;
+ import org.apache.pig.classification.InterfaceStability;
+@@ -34,7 +34,7 @@
+ import org.apache.pig.impl.logicalLayer.schema.Schema.FieldSchema;
+ import org.apache.pig.newplan.logical.relational.LogicalSchema;
+ import org.apache.pig.newplan.logical.relational.LogicalSchema.LogicalFieldSchema;
+-import org.codehaus.jackson.annotate.JsonPropertyOrder;
++import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+ 
+ /**
+  * A represenation of a schema used to communicate with load and store functions.  This is
+@@ -48,7 +48,7 @@
+ 
+     private static final long serialVersionUID = 1L;
+     
+-    private static Log log = LogFactory.getLog(ResourceSchema.class);
++    private static Logger log = LoggerFactory.getLogger(ResourceSchema.class);
+     
+     /* Array Getters intentionally return mutable arrays instead of copies,
+      * to simplify updates without unnecessary copying.
+--- a/src/org/apache/pig/backend/hadoop/executionengine/tez/util/SecurityHelper.java
++++ b/src/org/apache/pig/backend/hadoop/executionengine/tez/util/SecurityHelper.java
+@@ -22,8 +22,8 @@
+ import java.util.Arrays;
+ import java.util.Map;
+ 
+-import org.apache.commons.logging.Log;
+-import org.apache.commons.logging.LogFactory;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
+ import org.apache.hadoop.conf.Configuration;
+ import org.apache.hadoop.fs.Path;
+ import org.apache.hadoop.io.Text;
+@@ -32,9 +32,9 @@
+ import org.apache.hadoop.security.Credentials;
+ import org.apache.pig.backend.hadoop.executionengine.mapReduceLayer.MRConfiguration;
+ import org.apache.pig.classification.InterfaceAudience;
+-import org.codehaus.jackson.JsonParseException;
+-import org.codehaus.jackson.map.JsonMappingException;
+-import org.codehaus.jackson.map.ObjectMapper;
++import com.fasterxml.jackson.core.JsonParseException;
++import com.fasterxml.jackson.databind.JsonMappingException;
++import com.fasterxml.jackson.databind.ObjectMapper;
+ 
+ import com.google.common.base.Charsets;
+ 
+@@ -45,7 +45,7 @@
+ @InterfaceAudience.Private
+ public class SecurityHelper {
+ 
+-    private static Log LOG = LogFactory.getLog(SecurityHelper.class);
++    private static Logger LOG = LoggerFactory.getLogger(SecurityHelper.class);
+ 
+     private SecurityHelper() {
+     }
+--- a/src/org/apache/pig/builtin/JsonLoader.java
++++ b/src/org/apache/pig/builtin/JsonLoader.java
+@@ -49,9 +49,9 @@
+ import org.apache.pig.data.TupleFactory;
+ import org.apache.pig.impl.util.UDFContext;
+ import org.apache.pig.impl.util.Utils;
+-import org.codehaus.jackson.JsonFactory;
+-import org.codehaus.jackson.JsonParser;
+-import org.codehaus.jackson.JsonToken;
++import com.fasterxml.jackson.core.JsonFactory;
++import com.fasterxml.jackson.core.JsonParser;
++import com.fasterxml.jackson.core.JsonToken;
+ import org.joda.time.format.DateTimeFormatter;
+ import org.joda.time.format.ISODateTimeFormat;
+ 
+@@ -142,7 +142,7 @@
+         byte[] newBytes = new byte[val.getLength()];
+         System.arraycopy(val.getBytes(), 0, newBytes, 0, val.getLength());
+         ByteArrayInputStream bais = new ByteArrayInputStream(newBytes);
+-        JsonParser p = jsonFactory.createJsonParser(bais);
++        JsonParser p = jsonFactory.createParser(bais);
+ 
+         // Create the tuple we will be returning.  We create it with the right
+         // number of fields, as the Tuple object is optimized for this case.
+@@ -386,7 +386,8 @@
+     @Override
+     public List<String> getShipFiles() {
+         List<String> cacheFiles = new ArrayList<String>();
+-        Class[] classList = new Class[] {JsonFactory.class};
++        Class[] classList = new Class[] {JsonFactory.class, com.fasterxml.jackson.databind.ObjectMapper.class,
++                com.fasterxml.jackson.annotation.JsonProperty.class};
+         return FuncUtils.getShipFiles(classList);
+     }
+ }
+--- a/src/org/apache/pig/builtin/JsonMetadata.java
++++ b/src/org/apache/pig/builtin/JsonMetadata.java
+@@ -23,8 +23,8 @@
+ import java.util.HashSet;
+ import java.util.Set;
+ 
+-import org.apache.commons.logging.Log;
+-import org.apache.commons.logging.LogFactory;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
+ import org.apache.hadoop.conf.Configuration;
+ import org.apache.hadoop.fs.Path;
+ import org.apache.hadoop.mapreduce.Job;
+@@ -45,11 +45,11 @@
+ import org.apache.pig.backend.hadoop.datastorage.HPath;
+ import org.apache.pig.impl.io.FileLocalizer;
+ import org.apache.pig.impl.logicalLayer.FrontendException;
+-import org.codehaus.jackson.JsonGenerationException;
+-import org.codehaus.jackson.JsonParseException;
+-import org.codehaus.jackson.map.JsonMappingException;
+-import org.codehaus.jackson.map.ObjectMapper;
+-import org.codehaus.jackson.map.util.LRUMap;
++import com.fasterxml.jackson.core.JsonGenerationException;
++import com.fasterxml.jackson.core.JsonParseException;
++import com.fasterxml.jackson.databind.JsonMappingException;
++import com.fasterxml.jackson.databind.ObjectMapper;
++import java.util.LinkedHashMap;
+ 
+ /**
+  * Reads and Writes metadata using JSON in metafiles next to the data.
+@@ -58,7 +58,7 @@
+  */
+ public class JsonMetadata implements LoadMetadata, StoreMetadata {
+ 
+-    private static final Log log = LogFactory.getLog(JsonMetadata.class);
++    private static final Logger log = LoggerFactory.getLogger(JsonMetadata.class);
+ 
+     private final String schemaFileName;
+     private final String headerFileName;
+@@ -69,7 +69,13 @@
+     private byte fieldDel;
+     private byte recordDel;
+ 
+-    private transient LRUMap<ElementDescriptor, Boolean> lookupCache = new LRUMap<ElementDescriptor, Boolean>(100, 1000);
++    private transient LinkedHashMap<ElementDescriptor, Boolean> lookupCache =
++            new LinkedHashMap<ElementDescriptor, Boolean>(100, 0.8f, true) {
++                @Override
++                protected boolean removeEldestEntry(java.util.Map.Entry<ElementDescriptor, Boolean> entry) {
++                    return size() > 1000;
++                }
++            };
+ 
+     public JsonMetadata() {
+         this(".pig_schema", ".pig_header", ".pig_stats");
+--- a/src/org/apache/pig/builtin/JsonStorage.java
++++ b/src/org/apache/pig/builtin/JsonStorage.java
+@@ -25,9 +25,9 @@
+ import java.math.BigDecimal;
+ import java.math.BigInteger;
+ 
+-import org.codehaus.jackson.JsonEncoding;
+-import org.codehaus.jackson.JsonFactory;
+-import org.codehaus.jackson.JsonGenerator;
++import com.fasterxml.jackson.core.JsonEncoding;
++import com.fasterxml.jackson.core.JsonFactory;
++import com.fasterxml.jackson.core.JsonGenerator;
+ import org.apache.hadoop.fs.Path;
+ import org.apache.hadoop.io.LongWritable;
+ import org.apache.hadoop.io.Text;
+@@ -140,7 +140,7 @@
+         ByteArrayOutputStream baos = new ByteArrayOutputStream(BUF_SIZE);
+         // Build the generator
+         JsonGenerator json =
+-            jsonFactory.createJsonGenerator(baos, JsonEncoding.UTF8);
++            jsonFactory.createGenerator(baos, JsonEncoding.UTF8);
+ 
+         // Write the beginning of the top level tuple object
+         json.writeStartObject();
+@@ -311,7 +311,8 @@
+ 
+     @Override
+     public List<String> getShipFiles() {
+-        Class[] classList = new Class[] {JsonFactory.class};
++        Class[] classList = new Class[] {JsonFactory.class, com.fasterxml.jackson.databind.ObjectMapper.class,
++                com.fasterxml.jackson.annotation.JsonProperty.class};
+         return FuncUtils.getShipFiles(classList);
+     }
+ 
+--- a/src/org/apache/pig/impl/util/avro/AvroStorageSchemaConversionUtilities.java
++++ b/src/org/apache/pig/impl/util/avro/AvroStorageSchemaConversionUtilities.java
+@@ -28,8 +28,8 @@
+ import org.apache.avro.Schema;
+ import org.apache.avro.Schema.Field;
+ import org.apache.avro.Schema.Type;
+-import org.apache.commons.logging.Log;
+-import org.apache.commons.logging.LogFactory;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
+ import org.apache.pig.LoadPushDown.RequiredField;
+ import org.apache.pig.ResourceSchema;
+ import org.apache.pig.LoadPushDown.RequiredFieldList;
+@@ -45,7 +45,7 @@
+  * and vice versa.
+  */
+ public class AvroStorageSchemaConversionUtilities {
+-    private static final Log LOG = LogFactory.getLog(AvroStorageSchemaConversionUtilities.class);
++    private static final Logger LOG = LoggerFactory.getLogger(AvroStorageSchemaConversionUtilities.class);
+ 
+   /**
+    * Determines the pig object type of the Avro schema.
+@@ -613,7 +613,7 @@
+         }
+         if (rf.getSubFields() == null) {
+           fields.add(
+-              new Schema.Field(f.name(), f.schema(), f.doc(), f.defaultValue()));
++              new Schema.Field(f, f.schema()));
+         } else {
+           Schema innerSchema =
+               newSchemaFromRequiredFieldList(f.schema(), rf.getSubFields());
+@@ -622,7 +622,7 @@
+           } else {
+             fields.add(
+                 new Schema.Field(
+-                    f.name(), innerSchema, f.doc(), f.defaultValue()));
++                    f, innerSchema));
+           }
+         }
+       }
+--- a/src/org/apache/pig/impl/util/avro/AvroTupleWrapper.java
++++ b/src/org/apache/pig/impl/util/avro/AvroTupleWrapper.java
+@@ -28,8 +28,8 @@
+ import org.apache.avro.generic.GenericData;
+ import org.apache.avro.generic.GenericEnumSymbol;
+ import org.apache.avro.generic.IndexedRecord;
+-import org.apache.commons.logging.Log;
+-import org.apache.commons.logging.LogFactory;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
+ import org.apache.pig.backend.executionengine.ExecException;
+ import org.apache.pig.data.DataByteArray;
+ import org.apache.pig.data.Tuple;
+@@ -48,7 +48,7 @@
+  */
+ public final class AvroTupleWrapper <T extends IndexedRecord>
+     implements Tuple {
+-    private static final Log LOG = LogFactory.getLog(AvroTupleWrapper.class);
++    private static final Logger LOG = LoggerFactory.getLogger(AvroTupleWrapper.class);
+ 
+   /**
+    * The Avro object wrapped in the pig Tuple.
