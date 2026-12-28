@@ -42,6 +42,11 @@
         <exclude>org.apache.calcite:*</exclude>
         <exclude>org.apache.hadoop:*</exclude>
         <exclude>org.apache.hive.hcatalog:*</exclude>
+        <exclude>org.apache.hive:hive-pig-runtime</exclude>
+        <exclude>oro:oro</exclude>
+        <exclude>dk.brics.automaton:automaton</exclude>
+        <exclude>org.slf4j:jcl-over-slf4j</exclude>
+        <exclude>jline:jline</exclude>
         <exclude>org.slf4j:*</exclude>
         <exclude>log4j:*</exclude>
         <exclude>ch.qos.reload4j:*</exclude>
@@ -89,6 +94,11 @@
       <includes>
         <include>org.apache.hive.hcatalog:hive-hcatalog-core</include>
         <include>org.apache.hive.hcatalog:hive-hcatalog-pig-adapter</include>
+        <include>org.apache.hive:hive-pig-runtime</include>
+        <include>oro:oro</include>
+        <include>dk.brics.automaton:automaton</include>
+        <include>org.slf4j:jcl-over-slf4j</include>
+        <include>jline:jline</include>
         <include>org.apache.hive.hcatalog:hive-hcatalog-server-extensions</include>
       </includes>
     </dependencySet>
